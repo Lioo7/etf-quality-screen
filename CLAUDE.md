@@ -11,7 +11,8 @@ A virtualenv lives at `.venv` (git-ignored). Use it directly:
 .venv/bin/python -m pytest -q                # all tests
 .venv/bin/python -m pytest tests/test_screen.py::test_pricey_but_profitable_is_rejected  # one test
 RUN_LIVE_TESTS=1 .venv/bin/python -m pytest tests/test_live_yfinance.py -q  # live Yahoo (network)
-.venv/bin/python -m flake8 etf_screen tests  # lint (setup.cfg: max-line-length=100)
+.venv/bin/python -m flake8 etf_screen tests scripts  # lint (setup.cfg: max-line-length=100)
+.venv/bin/python scripts/replay_diff.py diff --offline  # newest raw snapshot, main vs HEAD (#78)
 ```
 
 ```bash
@@ -52,6 +53,7 @@ Flow: `cli.run()` → `constituents.resolve()` / `--tickers` → `provider.fetch
 
 ## Conventions
 
+- A PR that can change a verdict attaches `replay_diff.py diff` output (same snapshot, main vs branch; `snapshot` pulls a fresh one).
 - Solo side project: lean but portfolio-grade. CI must stay green; avoid over-engineering; keep README and inline docs balanced.
 - Adding a `Company` field: update `_COMPANY_FIELDS` in `providers.py` (cache round-trip), `export.COLUMNS` if exported, populate it in every provider, keep any default gate-passing, and add patchable scalars to `overrides._OVERRIDABLE` (informational ones to `_INFORMATIONAL`).
 - Informational fields (`ipo_date`, price snapshot) default to `None` = unknown, rendered N/A, never a fabricated value. `current_price` is the quote the metrics used (Yahoo `currentPrice` → `regularMarketPrice` → last close, noted; FMP quote), so the WATCHLIST valuation-pass price is `current_price x ceiling / metric` (D20).
