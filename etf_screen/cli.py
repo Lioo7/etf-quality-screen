@@ -23,6 +23,7 @@ from pathlib import Path
 from tabulate import tabulate
 
 from . import __version__, export as export_mod
+from .health import compute_health
 from .cache import DiskCache
 from .constituents import (DEFAULT_MAX_AGE_DAYS, UNION_SEP, holdings_from_csv,
                            resolve_union, tickers_from_file)
@@ -216,8 +217,10 @@ def _do_export(args, source, as_of, stale, results, skipped, names, label,
         path = export_mod.DEFAULT_EXPORT_DIR / export_mod.default_filename(
             universe, run_date, args.export)
         path.parent.mkdir(parents=True, exist_ok=True)
+    health = compute_health(results, skipped, source=source, as_of=as_of, stale=stale,
+                            run_date=run_date)
     prov = export_mod.Provenance(args.provider, universe, source, as_of, run_date,
-                                 stale=stale)
+                                 stale=stale, health=health.lines())
     rows = export_mod.build_rows(results, skipped, names, membership)
     export_mod.export(path, args.export, prov, rows)
     print(f"\nExported {len(rows)} rows to {path}")
@@ -263,6 +266,12 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
         print(f"Source   : {source}{'  [STALE]' if stale else ''}")
     print(f"As-of    : {as_of}")
     print("=" * 78)
+
+    # --- data health (informational; warnings never gate a verdict) ---
+    print("\nData health")
+    for line in compute_health(results, skipped, source=source, as_of=as_of,
+                               stale=stale, run_date=date.today().isoformat()).lines():
+        print(f"  {line}")
 
     # --- Phase-1 elimination counts ---
     print("\nPhase-1 elimination counts")
