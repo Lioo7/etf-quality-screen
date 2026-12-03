@@ -716,8 +716,28 @@ pytest -q          # ~190 tests (4 live-network, skipped unless RUN_LIVE_TESTS=1
                    # annotations, WATCHLIST mode (incl. unlock-price math),
                    # the curated ticker-list loader, NEEDS_DATA, and the
                    # informational honesty flags (OTC ADR + Financial Services)
-flake8 etf_screen tests
+flake8 etf_screen tests scripts
 ```
+
+**Same-snapshot replay diff** (`scripts/replay_diff.py`, dev tooling, #78). A PR that
+can change a verdict attaches its output. `snapshot` saves the raw Yahoo frames (plus
+FX rates and the SEC facts the fill reads) under the git-ignored
+`data/snapshots/raw/<date>/`. `diff` replays one snapshot through two git refs and
+prints the status counts, every verdict flip with the values that caused it, the
+names whose basis moved, and the names whose reasons or values changed under the same
+verdict:
+
+```bash
+python scripts/replay_diff.py snapshot --universe qqq,spy        # ~518 names, resumable
+python scripts/replay_diff.py diff --offline                     # newest snapshot, main vs HEAD
+python scripts/replay_diff.py diff --b WORKTREE --tickers APH     # uncommitted edits
+```
+
+Each ref runs its own provider and screen code. Only `yfinance.Ticker` is stubbed, and
+the date is pinned to the snapshot's. Snapshots are pickles of pandas frames, so they
+need a compatible pandas; a portable format is a #16 decision. Blind spots: no price
+history is stored (entry timing and HOT never change in a replay), and SEC facts are
+cached trimmed to the concepts the snapshot-time code maps.
 
 The acceptance fixtures in `tests/test_screen.py` lock in the validated
 behavior — especially the `PriceyButProfitable` rejection that keeps the PEG
