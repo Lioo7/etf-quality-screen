@@ -39,6 +39,10 @@ STALE_AGE_DAYS = 30
 #: are NOT_APPLICABLE, not skipped (#9). Counting them it was 22 (4.2%), so the share also
 #: catches Yahoo dropping their industry labels.
 CAPEX_GAP_CAUSE = "annual capex unavailable from yfinance"
+#: A company that reports SBC lacks it for the period used (#90, D29). A few names do every
+#: month (FANG, MELI, RSG in both 2026 snapshots), so this cause warns only from 5 names.
+SBC_GAP_CAUSE = "recently reported SBC missing from yfinance"
+SBC_GAP_MIN = 5
 
 # Provider note texts, matched here; the tests build them through the provider code.
 _FX_NOTE = re.compile(r"consensus EPS converted (\w+)->(\w+) at ([\d.]+)")
@@ -161,7 +165,8 @@ def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
         causes.setdefault(_skip_cause(s), []).append(s.ticker)
     for cause, names in sorted(causes.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         k = len(names)
-        h.facts.append(f"could not source, {cause}: {k} ({_examples(names)})")
+        listed = ", ".join(names) if cause == SBC_GAP_CAUSE else _examples(names)
+        h.facts.append(f"could not source, {cause}: {k} ({listed})")
         if "timed out" in cause:
             continue  # the timeout warning above covers these
         if (provider == "yfinance" and k >= SOURCE_CHANGE_MIN
@@ -175,7 +180,7 @@ def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
                                   f"skipped, {cause}: more than the usual REIT gap; "
                                   f"check that banks and insurers still carry an "
                                   f"industry label")
-        elif k >= SOURCING_CAUSE_MIN:
+        elif k >= (SBC_GAP_MIN if cause == SBC_GAP_CAUSE else SOURCING_CAUSE_MIN):
             h.warnings.append(f"{k} names skipped for the same cause, {cause}: "
                               f"{', '.join(names)}")
 

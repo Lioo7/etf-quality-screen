@@ -219,7 +219,7 @@ The new codes are not always the old row. On 521 names, 2026-11-23 against 2026-
 - **Revenue = Cost Of Revenue + Gross Profit when Total Revenue disagrees.** The sum equalled the old Total Revenue in 4,170 of 4,182 periods in November. A difference above 1% in any period, quarterly or annual, moves the whole name to the sum in both frames, and a period without both rows is then unknown. Two definitions in one name would create false growth. The sum also stands in for an absent Total Revenue row, before Operating Revenue. A name without both rows keeps Total Revenue and counts as not cross-checked.
   - Wrong quarters: HON 2025-12 6,860M → 22,739M, APTV 5,153M → 11,085M, IFF 2,589M → 5,052M, and SNA 2025-12 = its full year.
   - Changed definition: MO now includes excise taxes (FY2025 20.14B → 23.28B), which alone moved it from WATCHLIST to REJECTED.
-- **The annual basis uses only fiscal years with both revenue and operating cash flow.** The new codes can publish a year before Yahoo's cash-flow rows do: KEYS, BDX, COO and DE were dividing FY2026 revenue into FY2025 cash flow. The multi-year history already aligned its own years. Another line missing in the newest matched year (capex for ABNB and COIN) still falls back to an older one, as before.
+- **The annual basis uses only fiscal years with both revenue and operating cash flow.** The new codes can publish a year before Yahoo's cash-flow rows do: KEYS, BDX, COO and DE were dividing FY2026 revenue into FY2025 cash flow. The multi-year history already aligned its own years. Another line missing in the newest matched year (capex for ABNB and COIN) still falls back to an older one (until D29).
 - **An absent Operating Cash Flow row = Free Cash Flow − Capital Expenditure** (capex is negative), which matched in all but 12 of 4,371 periods. If either row is missing, nothing is derived. A row with a gap in one period is not absent.
 
 Each repair adds a `low_confidence` note. `Company.revenue_check` (`ok`, `corrected`, `not checked`) feeds two data-health facts and never gates. The cache schema moves to v12.
@@ -239,3 +239,32 @@ Each repair adds a `low_confidence` note. `Company.revenue_check` (`ok`, `correc
 **Reason.** On 2026-12-28 `api.nasdaq.com` accepted connections and then sent nothing, to `requests` and to curl, whatever the User-Agent. That points to bot filtering, so a longer timeout doesn't help. The 2026-12-24 Invesco list holds 101 names and matches the 2026-12-21 reconstitution.
 
 **Rejected.** Disguising the client further to get past Nasdaq's block. Dating an undated list with today's date.
+
+## D29 — Every annual figure comes from the matched fiscal years (2026-12-28)
+**Data-sourcing change (#90).** Completes D27, which matched only revenue and operating cash flow. Gates and thresholds are unchanged. On the annual basis each other line was its newest non-empty value, so a line missing in the latest year silently came from an older one: ABNB used FY2022 capex with FY2025 revenue.
+
+Capex, SBC, net income and operating income are now read at the newest matched year, and diluted shares at the two newest. When the line has no value there:
+
+- **Capex, net income, diluted shares:** could not source, with the date (`annual capex unavailable from yfinance for 2025-12-31`). A NOT_APPLICABLE name keeps unknown capex (D2), so TFC and APO are not skipped. Data health counts these with its usual capex gap.
+- **SBC:** the assumed zero is only for a company that doesn't report SBC. One that reported it recently has a gap, and zero is known to be wrong there, so the name could not be sourced (`recently reported SBC missing from yfinance for 2025-12-31`).
+  - *Recently* means non-zero SBC in either of the two fiscal years before the matched year, or in any quarter Yahoo still shows. An older value alone doesn't count. On the TTM basis the matched year itself counts too, when it reports SBC but can't carry the name for another reason.
+  - The rule covers the matched fiscal year, and a quarter of the TTM window with no usable annual basis.
+  - Otherwise SBC stays zero, flagged. A NOT_APPLICABLE name is never skipped for this.
+- **Operating income:** unknown, with a dated note. ROIC is advisory.
+
+**A quarterly SBC gap moves a name to the annual basis (D18) only if the matched year reports SBC.** Otherwise the annual basis can't supply it either, so the name stays on TTM and the SBC rule above decides. The cache schema moves to v13.
+
+**Data health** lists the SBC skips as a fact with every ticker, and warns only from 5 names: the few known ones would otherwise raise the same warning every month.
+
+**Effect.** PASS and WATCHLIST do not change in either snapshot.
+
+| Names | 2026-11-23 | 2026-12-28 | Cause |
+|---|---|---|---|
+| ABNB, COIN, FTV, LNT | REJECTED → could not source | same | no FY2025 capex |
+| FFIV | no change (TTM) | REJECTED → could not source | no FY2026 diluted shares; dilution was read from FY2025 against FY2024 |
+| FANG, RSG | REJECTED → could not source | same | SBC reported for FY2024, not since |
+| MELI | INSUFFICIENT_HISTORY → could not source | same | SBC reported for FY2023, not since |
+| CINF | annual → TTM, still NOT_APPLICABLE | same | its only SBC value is FY2021 |
+| CMI | no change | annual → TTM, still REJECTED | its only SBC value is FY2021 |
+
+**Rejected.** Using the newest year in which every line exists: it would screen COIN on FY2023. Filling the gap from SEC filings: out of scope for #90. Zero SBC for every name that lacks it: a company with high SBC and one blank year would pass the SBC gate. Skipping every name that lacks it: a company that never reports SBC is the case the sanctioned zero is for. An older year's SBC as a stand-in or an estimate: that is the bug this issue fixes.

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Annual figures all come from the same fiscal year (#90, D29).** A line missing in the
+  latest year was silently read from an older one: ABNB used FY2022 capex with FY2025
+  revenue. Capex, net income or diluted shares missing for that year is now "could not
+  source", with the date. Missing SBC is assumed zero only for a company that doesn't
+  report it; if it reported SBC in the last two fiscal years or in any quarter Yahoo
+  shows, the name is "could not source" too. Data health lists those names and warns from
+  5. ABNB, COIN, FTV, LNT, FANG, RSG and MELI (and FFIV in December) are no longer
+  screened on mixed years; no PASS or WATCHLIST name changes. Cache schema `v13`.
+
 - **`--universe qqq` refreshes again (#89, D28).** Nasdaq's API stopped answering scripts,
   so the QQQ list now comes from Invesco's own holdings API, dated by the file. The Nasdaq
   index list is the second source. If both fail, the error explains each one, and either

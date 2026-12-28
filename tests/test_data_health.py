@@ -262,6 +262,27 @@ def test_capex_gap_warns_only_when_unusually_wide(ok, capex, warns):
     assert ("annual capex unavailable" in _text(h)) is warns
 
 
+@pytest.mark.parametrize("k, warns", [(3, False), (4, False), (5, True), (6, True)])
+def test_recent_sbc_gaps_are_a_fact_and_warn_from_five_names(k, warns):
+    skipped = []
+    for i in range(k):  # two dates, one cause (FANG by quarter, others by year)
+        a_inc, a_cf = (df.astype(float) for df in _a())
+        a_cf.loc["Stock Based Compensation", a_cf.columns[0]] = NAN
+        q_inc, q_cf = _q() if i % 2 else (None, None)
+        if i % 2:
+            q_cf = q_cf.drop(index="Stock Based Compensation")
+        with pytest.raises(DataUnavailable) as exc:
+            _extract_yf(f"S{i}", q_inc=q_inc, a_inc=a_inc, q_cf=q_cf, a_cf=a_cf, info=USD)
+        skipped.append(Skipped(f"S{i}", str(exc.value)))
+    h = _health(_ok(500), skipped)
+    names = [f"S{i}" for i in range(k)]
+    fact = _fact(h, "could not source, recently reported SBC missing from yfinance: ")
+    assert f": {k} (" in fact and all(n in fact for n in names)
+    assert len(h.warnings) == warns
+    if warns:
+        assert all(n in h.warnings[0] for n in names)
+
+
 def test_causes_group_across_dates_and_numbers():
     skipped = []
     for t, end in (("AAA", "2026-06-30"), ("BBB", "2026-03-31")):

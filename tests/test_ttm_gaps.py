@@ -128,9 +128,14 @@ def test_sbc_gap_with_annual_sbc_moves_to_annual():
     assert "quarterly SBC missing for 2026-06-30" in _annual_reason(c)
 
 
-def test_sbc_gap_without_annual_sbc_keeps_ttm_with_sbc_assumed_zero():
-    # Never a 3-quarter sum: the whole TTM SBC is assumed 0, flagged (#58 rule).
-    c = _yf(a_sbc=False, **{"Stock Based Compensation": [2, NAN, 2, 2, 2]})
+def test_sbc_gap_without_annual_sbc_is_a_dated_skip_when_other_quarters_show_sbc():
+    # Never a 3-quarter sum, and never zero for a company that reports SBC (#90).
+    with pytest.raises(DataUnavailable, match="SBC missing from yfinance for 2026-06-30"):
+        _yf(a_sbc=False, **{"Stock Based Compensation": [2, NAN, 2, 2, 2]})
+
+
+def test_sbc_gap_among_reported_zeros_keeps_ttm_with_sbc_assumed_zero():
+    c = _yf(a_sbc=False, **{"Stock Based Compensation": [0, NAN, 0, 0, 0]})
     assert c.basis == "TTM" and c.sbc_ttm == 0.0 and c.sbc_assumed_zero
     assert "quarterly SBC missing for 2026-06-30 - assumed 0" in c.low_confidence
 
