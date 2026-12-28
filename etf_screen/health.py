@@ -21,6 +21,8 @@ ASSUMED_ZERO_MIN = 5
 HISTORY_SECTOR_MIN = 3      # warn when one sector has >= 3 INSUFFICIENT_HISTORY names ...
 HISTORY_SECTOR_SHARE = 0.70  # ... and >= 70% of all of them
 SOURCING_CAUSE_MIN = 2      # skips sharing one cause before it warns
+SOURCE_CHANGE_SHARE = 0.50  # one cause for more than half the attempted names ...
+SOURCE_CHANGE_MIN = 5       # ... and >= 5 names: the source moved, not the companies (#84)
 CAPEX_GAP_SHARE = 0.04      # the structural capex gap: >= 4% of attempted names ...
 CAPEX_GAP_MIN = 5           # ... and >= 5 names
 EXAMPLE_TICKERS = 5
@@ -127,7 +129,7 @@ def _fx_scale(r) -> tuple[str, float, float | None] | None:
 
 
 def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
-                   run_date: str) -> DataHealth:
+                   run_date: str, provider: str = "yfinance") -> DataHealth:
     h = DataHealth()
     attempted = len(results) + len(skipped)
     # A balance-sheet financial (#9) was never screened: its inputs say nothing about the
@@ -162,7 +164,12 @@ def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
         h.facts.append(f"could not source, {cause}: {k} ({_examples(names)})")
         if "timed out" in cause:
             continue  # the timeout warning above covers these
-        if cause == CAPEX_GAP_CAUSE:
+        if (provider == "yfinance" and k >= SOURCE_CHANGE_MIN
+                and k / attempted > SOURCE_CHANGE_SHARE):
+            h.warnings.append(f"{k} of {attempted} names skipped for one cause, {cause}: "
+                              f"the data source probably changed; check the yfinance "
+                              f"version")
+        elif cause == CAPEX_GAP_CAUSE:
             if k >= CAPEX_GAP_MIN and k / attempted >= CAPEX_GAP_SHARE:
                 h.warnings.append(f"{k} of {attempted} names ({100 * k / attempted:.0f}%) "
                                   f"skipped, {cause}: more than the usual REIT gap; "
@@ -194,6 +201,17 @@ def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
         if k >= ASSUMED_ZERO_MIN and k >= ASSUMED_ZERO_SHARE * n:
             h.warnings.append(f"{label} assumed 0 for {k} of {n} names "
                               f"({100 * k / n:.0f}%): source may be dropping the line")
+
+    # Total Revenue against cost + gross profit (D27); None = provider doesn't check
+    if any(r.company.revenue_check for r in results):
+        for state, label in (
+                ("corrected", "revenue from Cost Of Revenue + Gross Profit (Total Revenue "
+                              "wrong or absent)"),
+                ("not checked", "revenue not cross-checked (no cost or gross profit rows)")):
+            hit = [r for r in results if r.company.revenue_check == state]
+            kept = sorted(r.ticker for r in hit if r.passed or r.watchlist)
+            h.facts.append(f"{label}: {len(hit)}"
+                           + (f" (PASS/WATCHLIST: {', '.join(kept)})" if kept else ""))
 
     # insufficient history by sector
     insuff = Counter(r.sector for r in results if r.insufficient_history)

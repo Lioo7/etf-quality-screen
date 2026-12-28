@@ -198,7 +198,8 @@ def run(args) -> int:
 
     # Informational only (#13): one block, printed and written to the export header.
     health = compute_health(results, skipped, source=source, as_of=as_of, stale=stale,
-                            run_date=date.today().isoformat()).lines()
+                            run_date=date.today().isoformat(),
+                            provider=args.provider).lines()
 
     _report(args, source, as_of, stale, tickers, results, skipped, names,
             sector_stats, label, membership=membership, health=health)

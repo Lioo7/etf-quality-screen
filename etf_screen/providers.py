@@ -42,7 +42,7 @@ _COMPANY_FIELDS = (
     "sbc_assumed_zero", "overridden_fields", "sector", "industry", "ipo_date",
     "current_price", "ath_price", "price_3mo_ago", "price_history_years",
     "eps_fy0", "eps_fy1", "estimate_currency", "fy1_analysts",
-    "market_cap_converted", "fy0_quarter_eps", "street_basis", "history",
+    "market_cap_converted", "fy0_quarter_eps", "street_basis", "revenue_check", "history",
 )
 
 # Bumped when a cached field changes meaning, so a same-day entry written by older
@@ -65,7 +65,9 @@ _COMPANY_FIELDS = (
 # skipped a quarter and included the year-ago one.
 # v11 (#74): a Yahoo window gap may be filled from SEC 10-Q / 10-K facts; a v10 entry
 # holds the annual fallback for a name that now screens on its exact TTM.
-_CACHE_SCHEMA = "v11"
+# v12 (#84): revenue is cross-checked against cost + gross profit, and the annual basis
+# matches fiscal years; a v11 entry may hold a wrong quarter or two different years.
+_CACHE_SCHEMA = "v12"
 
 # Growth from a fiscal-year pair (#67, D22): within this many days of the newest
 # quarter the latest FY IS the trailing year (exact pair); up to the max lag (three
@@ -461,24 +463,31 @@ class YFinanceProvider(DataProvider):
         except Exception:
             closes = None
         info = _info(tk)
+        # Repaired once, first, so the SEC concept check and every reader of revenue or
+        # operating cash flow see the same rows (#84).
+        yahoo_q_inc, a_inc, q_cf, a_cf, repair_notes, revenue_check = _repair_statements(
+            _df(tk, "quarterly_income_stmt", "quarterly_financials"),
+            _df(tk, "income_stmt", "financials"),
+            _df(tk, "quarterly_cashflow", "quarterly_cash_flow"),
+            _df(tk, "cashflow", "cash_flow"))
         # A gap in Yahoo's TTM window is filled from SEC filings before extraction
         # (#74), inside this fetch's deadline; it never raises.
-        yahoo_q_inc = _df(tk, "quarterly_income_stmt", "quarterly_financials")
         q_inc, q_cf, sec_notes = _sec_fill(
-            ticker, yahoo_q_inc, _df(tk, "quarterly_cashflow", "quarterly_cash_flow"),
-            info, self._sec, date.today())
+            ticker, yahoo_q_inc, q_cf, info, self._sec, date.today())
         company = _extract_yf(
             ticker,
             q_inc=q_inc,
-            a_inc=_df(tk, "income_stmt", "financials"),
+            a_inc=a_inc,
             q_cf=q_cf,
-            a_cf=_df(tk, "cashflow", "cash_flow"),
+            a_cf=a_cf,
             info=info,
             q_bal=q_bal, a_bal=a_bal, closes=closes,
             estimates=_yf_estimates(tk), fx_lookup=self._fx_rate,
             revenue_estimates=_yf_revenue_estimates(tk),
             earnings_history=_yf_earnings_history(tk), fy0_q_inc=yahoo_q_inc,
         )
+        company.revenue_check = revenue_check
+        company.low_confidence.extend(repair_notes)
         company.low_confidence.extend(_sec_notes_kept(company, sec_notes))
         return company
 
@@ -508,6 +517,106 @@ _TOTAL_EQUITY = [
 # Cost of revenue, for the per-year gross-margin annotation (banks/insurers
 # typically don't report this line -> gross margin is N/A for them, never guessed).
 _COGS = ["Cost Of Revenue", "Reconciled Cost Of Revenue"]
+
+# Yahoo's own cross-check for its Total Revenue row (#84, D27).
+_TOTAL_REVENUE, _COST_OF_REVENUE, _GROSS_PROFIT = (
+    "Total Revenue", "Cost Of Revenue", "Gross Profit")
+_FREE_CASH_FLOW = ["Free Cash Flow"]
+REVENUE_CHECK_TOLERANCE = 0.01
+
+
+def _day(c) -> str:
+    return f"{c:%Y-%m-%d}" if isinstance(c, date) else str(c)
+
+
+def _with_row(df, label, values: dict):
+    """A copy of ``df`` whose ``label`` row holds ``values``; NaN in every other column."""
+    df = df.copy()
+    df.loc[label] = [values.get(c, float("nan")) for c in df.columns]
+    return df
+
+
+def _cross_check_revenue(q_inc, a_inc):
+    """Total Revenue against Cost Of Revenue + Gross Profit: ``(q_inc, a_inc, notes, check)``.
+
+    Yahoo's 2026-12 revenue codes changed definition for some names (MO: with excise
+    taxes) and hold wrong quarters for others (HON). A difference above 1% in any period
+    of either frame moves the WHOLE name to the sum, and a period without both rows is
+    then unknown: a year in one definition against a year in the other would be false
+    growth. An absent Total Revenue row is the sum too, before Operating Revenue.
+    A name without both rows can't be checked and keeps Total Revenue.
+    """
+    frames = {"quarterly": q_inc, "annual": a_inc}
+    total, honest = {}, {}
+    for k, df in frames.items():
+        total[k] = _labeled_row(df, [_TOTAL_REVENUE])
+        cost, gross = _labeled_row(df, [_COST_OF_REVENUE]), _labeled_row(df, [_GROSS_PROFIT])
+        honest[k] = {c: cost[c] + gross[c] for c in cost if c in gross}
+    both = [(k, c) for k in frames for c in total[k] if c in honest[k]]
+    wrong = [(k, c) for k, c in both if abs(total[k][c] - honest[k][c])
+             > REVENUE_CHECK_TOLERANCE * abs(honest[k][c])]
+    notes = []
+    if wrong:
+        frames = {k: df if df is None else _with_row(df, _TOTAL_REVENUE, honest[k])
+                  for k, df in frames.items()}
+        k, c = wrong[0]
+        gone = [f"{f} {_day(d)}" for f in frames for d in total[f] if d not in honest[f]]
+        notes.append(f"Total Revenue replaced by Cost Of Revenue + Gross Profit (differs "
+                     f"in {len(wrong)} of {len(both)} periods, e.g. {k} {_day(c)}: "
+                     f"{total[k][c]:.4g} vs {honest[k][c]:.4g})"
+                     + (f"; dropped, no such rows: {', '.join(gone)}" if gone else ""))
+    else:
+        for k, df in frames.items():
+            if honest[k] and not total[k]:
+                frames[k] = _with_row(df, _TOTAL_REVENUE, honest[k])
+                notes.append(f"{k} Total Revenue not reported - Cost Of Revenue + Gross "
+                             f"Profit used")
+    check = "corrected" if notes else "ok" if both else "not checked"
+    return frames["quarterly"], frames["annual"], notes, check
+
+
+def _derive_ocf(cf, frame: str):
+    """An absent Operating Cash Flow row as Free Cash Flow minus capex: ``(cf, note)``.
+
+    Yahoo's capex is negative, so FCF - capex adds it back. Not "Cash Flow From
+    Continuing Operating Activities", which excludes discontinued operations. A row with
+    a gap in one period is reported, not absent, and stays as it is.
+    """
+    if _labeled_row(cf, _OCF):
+        return cf, None
+    fcf, capex = _labeled_row(cf, _FREE_CASH_FLOW), _labeled_row(cf, _CAPEX)
+    ocf = {c: fcf[c] - capex[c] for c in fcf if c in capex}
+    if not ocf:
+        return cf, None
+    return _with_row(cf, _OCF[0], ocf), (f"{frame} Operating Cash Flow not reported - Free "
+                                         f"Cash Flow minus Capital Expenditure used")
+
+
+def _repair_statements(q_inc, a_inc, q_cf, a_cf):
+    """Yahoo's frames with revenue and operating cash flow repaired (#84, D27). Pure.
+
+    Returns ``(q_inc, a_inc, q_cf, a_cf, notes, revenue_check)``; a frame that needs
+    nothing comes back as the same object.
+    """
+    q_inc, a_inc, notes, check = _cross_check_revenue(q_inc, a_inc)
+    q_cf, q_note = _derive_ocf(q_cf, "quarterly")
+    a_cf, a_note = _derive_ocf(a_cf, "annual")
+    return q_inc, a_inc, q_cf, a_cf, notes + [n for n in (q_note, a_note) if n], check
+
+
+def _matched_years(a_inc, a_cf):
+    """The annual frames cut to fiscal years with both revenue and operating cash flow.
+
+    Returns ``(a_inc, a_cf, dropped)``, ``dropped`` being the years newer than the first
+    match (Yahoo can publish one statement first). Without any revenue or any cash flow
+    the frames come back unchanged and the caller's own checks name the missing line.
+    """
+    rev, ocf = _labeled_row(a_inc, _REV), _labeled_row(a_cf, _OCF)
+    if not rev or not ocf:
+        return a_inc, a_cf, []
+    years = sorted(set(rev) & set(ocf), reverse=True)
+    dropped = sorted((set(rev) ^ set(ocf)), reverse=True)
+    return a_inc[years], a_cf[years], [y for y in dropped if not years or y > years[0]]
 
 
 def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
@@ -633,14 +742,24 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     else:
         rev_latest_q = rev_year_ago_q = None  # annual basis: TTM pair only
         basis = "annual"
-        rev_a = _row(a_inc, _REV)
-        shares_a = _row(a_inc, _SHARES)
+        # Never FY2026 revenue over FY2025 cash flow (#84).
+        # a_inc / a_cf stay whole: the history aligns its own years, and the FY0 one-off
+        # check anchors on the newest annual column.
+        fy_inc, fy_cf, unmatched = _matched_years(a_inc, a_cf)
+        rev_a = _row(fy_inc, _REV)
+        if len(rev_a) < 2 <= len(_row(a_inc, _REV)):
+            raise DataUnavailable(
+                f"{ticker}: only {len(rev_a)} fiscal year(s) with both revenue and "
+                f"operating cash flow from yfinance")
+        low_conf.extend(f"FY {_day(y)} not used: revenue and operating cash flow not both "
+                        f"reported" for y in unmatched)
+        shares_a = _row(fy_inc, _SHARES)
         if len(rev_a) < 2:
             why = f"; {annual_reason}" if annual_reason else ""
             raise DataUnavailable(
                 f"{ticker}: annual revenue history too short ({len(rev_a)} year(s)) "
                 f"from yfinance{why}")
-        span = _fy_span_days(_labeled_row(a_inc, _REV))
+        span = _fy_span_days(_labeled_row(fy_inc, _REV))
         if span is not None and not 350 <= span <= 380:
             # A fiscal-year change: growth over a stub period would be an artifact.
             raise DataUnavailable(
@@ -648,11 +767,11 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
                 f"(fiscal-year change) - no like-for-like growth pair from yfinance")
         if len(shares_a) < 2:
             raise DataUnavailable(f"{ticker}: no diluted share history from yfinance")
-        if a_cf is None:
+        if fy_cf is None:
             raise DataUnavailable(f"{ticker}: insufficient cash-flow history from yfinance")
         revenue_ttm, revenue_prior = rev_a[0], rev_a[1]
         shares_now, shares_prior = shares_a[0], shares_a[1]
-        cf = a_cf
+        cf = fy_cf
         low_conf.append(f"metrics on ANNUAL basis ({annual_reason or 'no TTM growth pair'})")
 
         def amount(labels):
@@ -696,7 +815,7 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     if basis == "TTM":
         net_income_ttm = sum(lines["net income"])  # in the window: checked above
     else:
-        ni_vals = _row(a_inc, _NET_INCOME)
+        ni_vals = _row(fy_inc, _NET_INCOME)
         if not ni_vals:
             raise DataUnavailable(f"{ticker}: net income unavailable from yfinance")
         net_income_ttm = ni_vals[0]
@@ -743,7 +862,7 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
         ebit_q, ebit_gap = _window_line(q_inc, _EBIT, window, "operating income (EBIT)")
         operating_income = sum(ebit_q) if ebit_q is not None else None
     else:
-        ebit_vals = _row(a_inc, _EBIT)
+        ebit_vals = _row(fy_inc, _EBIT)
         operating_income = ebit_vals[0] if ebit_vals else None
     if operating_income is None:
         operating_income = float("nan")
@@ -827,6 +946,10 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
 
 def _annual_usable(a_inc, a_cf) -> bool:
     """True when the annual statements can carry a company on their own (#58)."""
+    a_inc, a_cf, _ = _matched_years(a_inc, a_cf)
+    span = _fy_span_days(_labeled_row(a_inc, _REV))
+    if span is not None and not 350 <= span <= 380:
+        return False  # the annual branch refuses this pair of years
     return (len(_row(a_inc, _REV)) >= 2 and len(_row(a_inc, _SHARES)) >= 2
             and bool(_row(a_inc, _NET_INCOME)) and bool(_row(a_cf, _OCF))
             and bool(_row(a_cf, _CAPEX)))

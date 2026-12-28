@@ -53,6 +53,7 @@ def notes(r):
     ("BX", "Asset Management", 3.6), ("IBKR", "Capital Markets", 21.1),
     ("PGR", "Insurance - Property & Casualty", 1.4), ("PRU", "Insurance - Life", 12.6),
     ("BRK-B", "Insurance - Diversified", 3.0), ("EG", "Insurance - Reinsurance", 3.8),
+    ("VOYA", "Financial Conglomerates", 22.2),
 ])
 def test_balance_sheet_financials_are_not_applicable(ticker, industry, ratio):
     r = evaluate(fin(ticker, industry, ratio))
@@ -86,7 +87,7 @@ def test_credit_services_cutoff_is_inclusive():
 @pytest.mark.parametrize("industry, covered", [
     ("Banks—Regional", True), ("Insurance–Life", True),            # old Yahoo dashes
     ("Financial - Capital Markets", True),                          # FMP spellings
-    ("Financial - Credit Services", True),
+    ("Financial - Credit Services", True), ("Financial - Conglomerates", True),
     ("Financial - Data & Stock Exchanges", False), ("Insurance - Brokers", False),
 ])
 def test_label_spellings(industry, covered):
@@ -128,7 +129,7 @@ def test_never_ranked_and_never_a_sector_peer():
     (dict(industry=""), "industry not reported"),
     (dict(industry="Credit Services", sector="Unknown"), "sector not reported"),
     (dict(industry="", sector="Unknown"), "sector and industry not reported"),
-    (dict(industry="Financial Conglomerates"), "Financial Conglomerates"),
+    (dict(industry="Digital Asset Treasuries"), "Digital Asset Treasuries"),
     (dict(industry="Credit Services", total_assets=nan), "ratio"),
     (dict(industry="Credit Services", total_assets=0), "ratio"),
 ])

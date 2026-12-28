@@ -15,7 +15,7 @@ Growth uses one earnings basis and horizon on both sides of the PEG ratio (expec
 Banks, insurers, brokers, asset managers and consumer lenders get `NOT_APPLICABLE`. Asset-light payment networks (V, MA) stay evaluable. Reason: for a balance-sheet business, operating cash flow includes loan and deposit flows, so FCF margin and Rule of 40 are not meaningful. A separate bank methodology is not planned; revisit only if one of these names is wanted for the satellite sleeve.
 
 **Rule and implementation (#9, 2026-12-28).** `screen.applicability()` decides from the sector and industry labels right after the pre-revenue firewall, before any metric math. `NOT_APPLICABLE` wins over every status except `PRE_REVENUE` and is never ranked.
-- **Not applicable:** Banks, Capital Markets, Asset Management, Mortgage Finance and every Insurance industry except brokers. "Brokers" above means securities brokers (Yahoo: Capital Markets).
+- **Not applicable:** Banks, Capital Markets, Asset Management, Mortgage Finance, Financial Conglomerates (added by #84: VOYA, total assets 22.2x revenue, the only QQQ, S&P 500 or S&P 400 name with that label on 2026-12-28) and every Insurance industry except brokers. "Brokers" above means securities brokers (Yahoo: Capital Markets).
 - **Screened:** Financial Data & Stock Exchanges, Insurance Brokers, Shell Companies. Insurance brokers earn fees.
 - **Credit Services** holds both lenders and payment networks, so total assets / revenue decides there: ≥ 3.0 is not applicable (COF 10.7, SYF 8.1, AXP 4.0), below is screened (PYPL 2.4, V 2.1, MA 1.6). The cutoff sits in the 2.4–4.0 gap of those six names.
 - No per-ticker exceptions.
@@ -210,3 +210,20 @@ Evidence: `docs/investigations/2026-11-sec-fill.md`.
 **Reason.** The Wikipedia Nasdaq-100 page lost its constituents table (observed 2026-11-19). `--universe qqq` was therefore silently screening the July 2026 static list, with only a stderr warning. A screen run on a stale index can miss additions and keep removed names. An as-of of "today" on an undated file was a fabricated date.
 
 **Kept out.** Other ETFs, HTML scraping, the SSGA xlsx.
+
+## D27 — Yahoo revenue is cross-checked, fiscal years are matched, and an absent cash-flow row is derived (2026-12-28)
+**Data-sourcing change, not a spec change (#84).** Gates, thresholds and routing are unchanged. In December 2026 Yahoo emptied its Total Revenue, EPS and average-share rows and moved them to new codes. yfinance reads those codes from 1.9.0, so that is now the minimum; an older version skips nearly every name with "no diluted share history".
+
+The new codes are not always the old row. On 521 names, 2026-11-23 against 2026-12-28, 41 have a revenue period that differs by more than 1%, while Net Income, Operating Income and Operating Cash Flow, still served under their old names, match in every period. Three repairs run once, before the SEC fill (D25) and extraction, so every reader sees the same rows:
+
+- **Revenue = Cost Of Revenue + Gross Profit when Total Revenue disagrees.** The sum equalled the old Total Revenue in 4,170 of 4,182 periods in November. A difference above 1% in any period, quarterly or annual, moves the whole name to the sum in both frames, and a period without both rows is then unknown. Two definitions in one name would create false growth. The sum also stands in for an absent Total Revenue row, before Operating Revenue. A name without both rows keeps Total Revenue and counts as not cross-checked.
+  - Wrong quarters: HON 2025-12 6,860M → 22,739M, APTV 5,153M → 11,085M, IFF 2,589M → 5,052M, and SNA 2025-12 = its full year.
+  - Changed definition: MO now includes excise taxes (FY2025 20.14B → 23.28B), which alone moved it from WATCHLIST to REJECTED.
+- **The annual basis uses only fiscal years with both revenue and operating cash flow.** The new codes can publish a year before Yahoo's cash-flow rows do: KEYS, BDX, COO and DE were dividing FY2026 revenue into FY2025 cash flow. The multi-year history already aligned its own years. Another line missing in the newest matched year (capex for ABNB and COIN) still falls back to an older one, as before.
+- **An absent Operating Cash Flow row = Free Cash Flow − Capital Expenditure** (capex is negative), which matched in all but 12 of 4,371 periods. If either row is missing, nothing is derived. A row with a gap in one period is not absent.
+
+Each repair adds a `low_confidence` note. `Company.revenue_check` (`ok`, `corrected`, `not checked`) feeds two data-health facts and never gates. The cache schema moves to v12.
+
+**Rejected.** Subtracting excise taxes: it breaks BF-B and PM, whose Total Revenue did not change. "Cash Flow From Continuing Operating Activities" for a missing row: it differs from Operating Cash Flow in 220 of 4,574 periods across 62 names. Per-ticker rules.
+
+**Effect.** 2026-11-23 snapshot: 0 status changes; TRI moves to the annual basis and ERIE to TTM, both still REJECTED. 2026-12-28 snapshot, against yfinance 1.9.0 without the repairs: ASML INSUFFICIENT_HISTORY → PASS, MO REJECTED → WATCHLIST, KEYS INSUFFICIENT_HISTORY → REJECTED.

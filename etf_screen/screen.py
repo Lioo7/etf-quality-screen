@@ -68,9 +68,9 @@ sector context (``sector_medians()``, ``annotate_sector_context()``), ROIC histo
 ``pct_off_ath``, ``three_month_return``, ``HOT``), the EQ capex-intensity note
 (``eq_capex_intensity``), the OTC ADR flag (``otc_adr_data_suspect``) and the Financial
 Services asterisk (``financial_sector_note``), the "applicability not checked" note
-(``applicability_note``) and the street-EPS basis
-(``Company.street_basis``, D19). Per-year ``AnnualPeriod`` fields that are
-missing skip that year for that metric only; they never truncate the consistency run,
+(``applicability_note``), the street-EPS basis (``Company.street_basis``, D19)
+and the revenue check (``Company.revenue_check``, D27). Per-year ``AnnualPeriod`` fields
+that are missing skip that year for that metric only; they never truncate the consistency run,
 which keys solely on revenue/OCF/capex/SBC.
 """
 
@@ -118,6 +118,7 @@ BALANCE_SHEET_INDUSTRIES = frozenset({
     "banks - diversified", "banks - regional", "capital markets", "asset management",
     "mortgage finance", "insurance - diversified", "insurance - life",
     "insurance - property & casualty", "insurance - reinsurance", "insurance - specialty",
+    "financial conglomerates", "conglomerates",  # Yahoo, FMP
 })
 FEE_BASED_INDUSTRIES = frozenset({
     "financial data & stock exchanges", "data & stock exchanges",  # Yahoo, FMP
@@ -422,6 +423,10 @@ class Company:
     # company's non-GAAP EPS; one-offs excluded by construction, no check),
     # "mixed" or "unavailable". None = unknown (provider does not classify).
     street_basis: str | None = None
+    # Total Revenue against Cost Of Revenue + Gross Profit (D27), INFORMATIONAL only:
+    # "ok", "corrected" (the sum replaced a wrong or absent row) or "not checked" (no
+    # such rows). None = unknown (provider does not check).
+    revenue_check: str | None = None
     # Annual statement history (OLDEST -> NEWEST) for the multi-year consistency
     # gate. Empty when the data layer could not source a contiguous run.
     history: list[AnnualPeriod] = field(default_factory=list)
