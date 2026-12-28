@@ -196,17 +196,21 @@ def run(args) -> int:
     # Informational only — attaches sector context; never alters any verdict.
     sector_stats = annotate_sector_context(results)
 
+    # Informational only (#13): one block, printed and written to the export header.
+    health = compute_health(results, skipped, source=source, as_of=as_of, stale=stale,
+                            run_date=date.today().isoformat()).lines()
+
     _report(args, source, as_of, stale, tickers, results, skipped, names,
-            sector_stats, label, membership=membership)
+            sector_stats, label, membership=membership, health=health)
 
     if args.export:
         _do_export(args, source, as_of, stale, results, skipped, names, label,
-                   membership)
+                   membership, health)
     return 0
 
 
 def _do_export(args, source, as_of, stale, results, skipped, names, label,
-               membership=None) -> None:
+               membership=None, health=()) -> None:
     universe = label
     run_date = date.today().isoformat()
     if args.out:
@@ -217,17 +221,15 @@ def _do_export(args, source, as_of, stale, results, skipped, names, label,
         path = export_mod.DEFAULT_EXPORT_DIR / export_mod.default_filename(
             universe, run_date, args.export)
         path.parent.mkdir(parents=True, exist_ok=True)
-    health = compute_health(results, skipped, source=source, as_of=as_of, stale=stale,
-                            run_date=run_date)
     prov = export_mod.Provenance(args.provider, universe, source, as_of, run_date,
-                                 stale=stale, health=health.lines())
+                                 stale=stale, health=list(health))
     rows = export_mod.build_rows(results, skipped, names, membership)
     export_mod.export(path, args.export, prov, rows)
     print(f"\nExported {len(rows)} rows to {path}")
 
 
 def _report(args, source, as_of, stale, tickers, results, skipped, names,
-            sector_stats, label, membership=None) -> None:
+            sector_stats, label, membership=None, health=()) -> None:
     survivors = rank(results, mode=args.rank)
     membership = membership or {}
     parts = sorted({u for tags in membership.values() for u in tags})
@@ -269,8 +271,7 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
 
     # --- data health (informational; warnings never gate a verdict) ---
     print("\nData health")
-    for line in compute_health(results, skipped, source=source, as_of=as_of,
-                               stale=stale, run_date=date.today().isoformat()).lines():
+    for line in health:
         print(f"  {line}")
 
     # --- Phase-1 elimination counts ---

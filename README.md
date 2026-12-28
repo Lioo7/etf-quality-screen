@@ -294,6 +294,17 @@ are structurally noisy for them; the flag surfaces in the console and export and
 MA/V/CME still screen under the fixed gates — the asterisk is a reading note,
 not a loophole.
 
+### Data health (informational)
+
+Every run prints a **Data health** block under the header and writes the same lines to
+the export header. Facts are always listed: the age of the constituent list, skipped
+names grouped by cause, values assumed to be 0 (with any PASS or WATCHLIST name that
+relies on one), how many names are on TTM or annual figures and why, where the growth
+figure came from, and what the SEC fill did. A `WARNING` marks a pattern that suggests
+a sourcing problem rather than a company problem, such as two names skipped for the same
+unusual cause, or one sector holding most of the INSUFFICIENT_HISTORY names. A warning
+means "look here": it never changes a verdict, a track or the ranking.
+
 ### Exporting
 
 `--export {csv,md}` writes the **full** result set — survivors, rejected, *and*
