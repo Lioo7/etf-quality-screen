@@ -598,8 +598,8 @@ stale list silently (D26):
   - Age comes from the file's own as-of date, else its modification time, never
     today.
   - ARKK comes from ARK's public holdings CSV.
-  - QQQ comes from the Nasdaq-100 index list (Nasdaq API) and is labelled as
-    the index list. Invesco's download endpoint rejects scripts, and QQQ fully
+  - QQQ comes from Invesco's own holdings API. If that fails, the Nasdaq-100
+    index list (Nasdaq API) is tried, and labelled as the index list; QQQ fully
     replicates the index.
 - **`spy`**: a live Wikipedia fetch, labelled "page freshness not verified",
   with a 495–510 count check.

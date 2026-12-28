@@ -5,10 +5,11 @@ A named ``--universe`` never silently uses a stale list (#8, D26):
 * **QQQ, ARKK** read ``holdings/<etf>-holdings.csv``. Its age is the file's own
   as-of date, else its modification time, never today. A missing file, or one
   older than ``max_age_days``, is refreshed: ARKK from ARK's public holdings
-  CSV, QQQ from the Nasdaq-100 index list (Nasdaq API; Invesco's download
-  endpoint refuses scripts, and QQQ fully replicates the index). The download
-  is validated, written atomically, and the previous file is kept as ``.bak``.
-  Any failure raises with manual download steps.
+  CSV, QQQ from Invesco's own holdings API, then from the Nasdaq-100 index list
+  (Nasdaq API; QQQ fully replicates the index). The download is validated,
+  written atomically, and the previous file is kept as ``.bak``. If every source
+  fails it raises with manual download steps; a source page saved by hand under
+  that file name is accepted as it is (#89).
 * **SPY** is a live Wikipedia fetch with a constituent-count check; a failure
   raises.
 * **MID** (S&P 400 mid caps; alias ``sp400``) is the same kind of live
@@ -25,6 +26,7 @@ belongs to (#47); one failing part fails the whole union.
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import os
@@ -44,7 +46,10 @@ HOLDINGS_DIR = Path("holdings")
 DEFAULT_MAX_AGE_DAYS = 14
 ARKK_URL = ("https://assets.ark-funds.com/fund-documents/funds-etf-csv/"
             "ARK_INNOVATION_ETF_ARKK_HOLDINGS.csv")
+INVESCO_QQQ_URL = ("https://dng-api.invesco.com/cache/v1/accounts/en_US/shareclasses/QQQ/"
+                   "holdings/fund?idType=ticker&productType=ETF")
 NASDAQ100_URL = "https://api.nasdaq.com/api/quote/list-type/nasdaq100"
+_BROWSER_UA_URLS = (ARKK_URL, NASDAQ100_URL)
 _SOURCE_PREFIX = "# source: "
 
 
@@ -97,17 +102,53 @@ _ALIASES = {"SP400": "MID"}
 
 
 @dataclass
-class _FileSource:
-    """A universe read from ``holdings/<etf>-holdings.csv`` and refreshed from ``url``."""
+class _Download:
+    """One official source of a list; the payload must carry its own as-of date."""
 
     url: str
+    to_csv: Callable[[str], tuple[str, str]]  # payload -> (csv text, source label)
+
+
+@dataclass
+class _FileSource:
+    """A universe read from ``holdings/<etf>-holdings.csv``, refreshed from ``downloads``."""
+
+    downloads: tuple[_Download, ...]  # tried in order; the first valid one wins
     count: tuple[int, int]  # accepted constituent count (inclusive)
     manual: str  # where a person downloads the file by hand
-    to_csv: Callable[[str], tuple[str, str]]  # payload -> (csv text, source label)
 
 
 def _ark_to_csv(payload: str) -> tuple[str, str]:
     return payload, "ARK ARKK holdings CSV (ark-funds.com)"
+
+
+# Invesco security type codes seen in the live QQQ file (2026-12-24). Cash rows carry
+# ticker-like symbols (USD, USDPDV), so the type decides, never the symbol.
+_INVESCO_EQUITY = {"COM", "ADR", "DRNY"}  # common stock, ADR, New York registry share
+_INVESCO_OTHER = {"CURR", "CURRCOL", "IFUT", "SYN"}  # cash, collateral, future, its offset
+
+
+def _invesco_to_csv(payload: str) -> tuple[str, str]:
+    """Invesco holdings JSON -> a ``Date,Fund,Name,Ticker`` CSV; any schema drift raises."""
+    try:
+        data = json.loads(payload)
+        # effectiveDate can be a market holiday; the business date is the older, real one.
+        as_of = date.fromisoformat(data["effectiveBusinessDate"])
+        rows, total = data["holdings"], data["totalNumberOfHoldings"]
+        if len(rows) != total:
+            raise ValueError(f"{len(rows)} of {total} holdings")
+        equities = []
+        for row in rows:
+            code = row["securityTypeCode"]
+            if code in _INVESCO_EQUITY:
+                equities.append((html.unescape(str(row.get("issuerName") or "")),
+                                 _required_symbol(row, "ticker")))
+            elif code not in _INVESCO_OTHER:
+                raise ValueError(f"unknown security type {code!r}")
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"unexpected Invesco API response ({type(exc).__name__}: {exc})")
+    label = f"Invesco QQQ holdings (invesco.com, as-of {as_of.isoformat()})"
+    return _qqq_csv(as_of, equities), label
 
 
 def _nasdaq_to_csv(payload: str) -> tuple[str, str]:
@@ -115,38 +156,42 @@ def _nasdaq_to_csv(payload: str) -> tuple[str, str]:
     try:
         data = json.loads(payload)["data"]
         as_of = datetime.strptime(data["date"].strip(), "%b %d, %Y").date()
-        rows = data["data"]["rows"]
-        out = io.StringIO()
-        w = csv.writer(out)
-        w.writerow(["Date", "Fund", "Name", "Ticker"])
-        for row in rows:
-            w.writerow([as_of.strftime("%m/%d/%Y"), "QQQ",
-                        str(row.get("companyName") or "").strip(),
-                        _required_symbol(row)])
+        equities = [(str(row.get("companyName") or ""), _required_symbol(row, "symbol"))
+                    for row in data["data"]["rows"]]
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError(f"unexpected Nasdaq API response ({type(exc).__name__}: {exc})")
     label = f"Nasdaq-100 index constituents (Nasdaq API, as-of {as_of.isoformat()})"
-    return out.getvalue(), label
+    return _qqq_csv(as_of, equities), label
 
 
-def _required_symbol(row: dict) -> str:
-    sym = row["symbol"]
-    if not isinstance(sym, str) or not sym.strip():
-        raise ValueError(f"row without a symbol: {row!r}")
+def _qqq_csv(as_of: date, equities: list[tuple[str, str]]) -> str:
+    """``(name, ticker)`` pairs as the CSV that :func:`holdings_from_csv` reads."""
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Date", "Fund", "Name", "Ticker"])
+    for name, ticker in equities:
+        w.writerow([as_of.strftime("%m/%d/%Y"), "QQQ", name.strip(), ticker])
+    return out.getvalue()
+
+
+def _required_symbol(row: dict, key: str) -> str:
+    """The row's ticker; one the CSV loader would silently drop raises instead."""
+    sym = row[key]
+    if not isinstance(sym, str) or not _looks_like_ticker(sym.strip()):
+        raise ValueError(f"row without a usable symbol: {row!r}")
     return sym.strip()
 
 
 _FILES: dict[str, _FileSource] = {
     "QQQ": _FileSource(
-        NASDAQ100_URL, (90, 110),
-        "the Nasdaq-100 constituents (Nasdaq API or nasdaq.com), or the Invesco QQQ "
-        "holdings CSV from invesco.com",
-        _nasdaq_to_csv,
+        (_Download(INVESCO_QQQ_URL, _invesco_to_csv),
+         _Download(NASDAQ100_URL, _nasdaq_to_csv)),
+        (90, 110),
+        "the QQQ holdings by opening either URL in a browser and saving the page as it is",
     ),
     "ARKK": _FileSource(
-        ARKK_URL, (20, 70),
+        (_Download(ARKK_URL, _ark_to_csv),), (20, 70),
         f"the ARKK holdings CSV from ark-funds.com ({ARKK_URL})",
-        _ark_to_csv,
     ),
 }
 
@@ -301,6 +346,8 @@ def _from_file(etf: str, src: _FileSource, directory: Path, max_age_days: int,
     unreadable = ""
     if path.exists():
         try:
+            if path.read_text(encoding="utf-8-sig").lstrip().startswith("{"):
+                _import_saved_page(etf, src, path)
             current = _read_labelled(path)
         except ValueError as exc:  # corrupt / not a holdings file: refresh it
             unreadable = f" ({exc})"
@@ -317,7 +364,7 @@ def _from_file(etf: str, src: _FileSource, directory: Path, max_age_days: int,
         else:
             state = f"{path} is missing"
         raise _StaleFile(
-            f"could not refresh {etf} from {src.url} ({exc}); {state}. "
+            f"could not refresh {etf} from {exc}; {state}. "
             f"Download {src.manual}, save it as {path}, and rerun "
             f"(or use --holdings PATH; --allow-stale accepts an old list).",
             current,
@@ -326,8 +373,47 @@ def _from_file(etf: str, src: _FileSource, directory: Path, max_age_days: int,
 
 def _refresh(etf: str, src: _FileSource, path: Path, max_age_days: int, today: date,
              fetch: Callable[[str], str]) -> Holdings:
-    """Download, validate, then atomically replace ``path`` (old file -> ``.bak``)."""
-    text, label = src.to_csv(fetch(src.url))
+    """Install the first download that passes every check; raise with each one's reason."""
+    failures: list[tuple[str, Exception]] = []
+    for d in src.downloads:
+        try:
+            text, label = d.to_csv(fetch(d.url))
+            h = _install(src, path, text, label, (today, max_age_days))
+        except Exception as exc:  # network, schema, count or date: try the next source
+            failures.append((d.url, exc))
+            continue
+        for url, exc in failures:
+            print(f"NOTE: {etf}: {url} failed ({exc})", file=sys.stderr)
+        print(f"{etf}: refreshed from {d.url}, as-of {h.as_of}", file=sys.stderr)
+        return h
+    raise ValueError("; ".join(f"{url} ({exc})" for url, exc in failures))
+
+
+def _import_saved_page(etf: str, src: _FileSource, path: Path) -> None:
+    """Turn a source's JSON page, saved by hand as ``path``, into the usual CSV (#89).
+
+    Its age is then judged like any local file's, so an old page is stale, not corrupt.
+    """
+    payload = path.read_text(encoding="utf-8-sig")
+    failures: list[str] = []
+    for d in src.downloads:
+        try:
+            text, label = d.to_csv(payload)
+        except ValueError as exc:  # another source's page
+            failures.append(str(exc))
+            continue
+        h = _install(src, path, text, label)
+        print(f"{etf}: imported the page saved as {path}, as-of {h.as_of}", file=sys.stderr)
+        return
+    raise ValueError("; ".join(failures))
+
+
+def _install(src: _FileSource, path: Path, text: str, label: str,
+             max_age: tuple[date, int] | None = None) -> Holdings:
+    """Validate a list, then atomically replace ``path`` with it (old file -> ``.bak``).
+
+    ``max_age`` is ``(today, days)``; without it the list's age is not checked here.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     try:
@@ -338,15 +424,14 @@ def _refresh(etf: str, src: _FileSource, path: Path, max_age_days: int, today: d
             raise ValueError(f"{len(h.tickers)} tickers, expected {lo}-{hi}")
         if "file modified date" in h.source:  # mtime of our own tmp file = now
             raise ValueError("downloaded list carries no as-of date")
-        if not _is_fresh(h.as_of, today, max_age_days):
+        if max_age is not None and not _is_fresh(h.as_of, *max_age):
             raise ValueError(f"downloaded list is as-of {h.as_of}, not within "
-                             f"{max_age_days} days")
+                             f"{max_age[1]} days")
         if path.exists():
             shutil.copy2(path, path.with_name(path.name + ".bak"))
         os.replace(tmp, path)  # one atomic swap; the live path always exists
     finally:
         tmp.unlink(missing_ok=True)
-    print(f"{etf}: refreshed from {src.url}, as-of {h.as_of}", file=sys.stderr)
     return _read_labelled(path)
 
 
@@ -376,10 +461,11 @@ def _is_fresh(as_of: str, today: date, max_age_days: int) -> bool:
     return 0 <= age <= max_age_days
 
 
-def _http_get(url: str, user_agent: str = _BROWSER_UA) -> str:
+def _http_get(url: str) -> str:
     """GET ``url`` as text: the module's only network call."""
     import requests
 
+    user_agent = _BROWSER_UA if url in _BROWSER_UA_URLS else USER_AGENT
     resp = requests.get(url, headers={"User-Agent": user_agent,
                                       "Accept": "application/json, text/csv, */*"},
                         timeout=30)
@@ -391,7 +477,7 @@ def _from_wikipedia(wiki: _WikiSource) -> tuple[list[str], dict[str, str]]:
     """Fetch and parse constituent symbols (and names) from a Wikipedia table."""
     import pandas as pd
 
-    tables = pd.read_html(io.StringIO(_http_get(wiki.url, USER_AGENT)))
+    tables = pd.read_html(io.StringIO(_http_get(wiki.url)))
     for table in tables:
         tcol = next((c for c in wiki.ticker_columns if c in table.columns), None)
         if tcol is None:
