@@ -22,7 +22,7 @@ OCF_NOTE = "Operating Cash Flow not reported"
 
 def _with(df, **rows):
     """``df`` plus rows given as ``Cost_Of_Revenue=[...]`` (newest first)."""
-    df = df.copy()
+    df = df.astype(float)  # a copy; newer pandas refuses floats in an int64 frame
     for name, vals in rows.items():
         df.loc[name.replace("_", " ")] = [float(v) for v in vals]
     return df
