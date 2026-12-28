@@ -227,3 +227,15 @@ Each repair adds a `low_confidence` note. `Company.revenue_check` (`ok`, `correc
 **Rejected.** Subtracting excise taxes: it breaks BF-B and PM, whose Total Revenue did not change. "Cash Flow From Continuing Operating Activities" for a missing row: it differs from Operating Cash Flow in 220 of 4,574 periods across 62 names. Per-ticker rules.
 
 **Effect.** 2026-11-23 snapshot: 0 status changes; TRI moves to the annual basis and ERIE to TTM, both still REJECTED. 2026-12-28 snapshot, against yfinance 1.9.0 without the repairs: ASML INSUFFICIENT_HISTORY → PASS, MO REJECTED → WATCHLIST, KEYS INSUFFICIENT_HISTORY → REJECTED.
+
+## D28 — QQQ's list comes from Invesco first, the Nasdaq index list second (2026-12-28)
+**Data-sourcing change, not a spec change (#89).** Replaces D26's choice of QQQ source; the rest of D26 stands, including the count and date checks and the loud failure.
+
+- **First source: Invesco's holdings API** (`dng-api.invesco.com`, labelled `Invesco QQQ holdings`). It answers the project's own User-Agent. The as-of is its `effectiveBusinessDate`, because `effectiveDate` can be a market holiday. A payload without that date fails.
+- **Rows are kept by security type** (common stock, ADR, New York registry share). The cash rows `USD` and `USDPDV` look like tickers. An unknown type fails the source, so a new type is never guessed in or out.
+- **Second source: the Nasdaq index list**, unchanged and under its own label.
+- **A source page saved by hand** as `holdings/qqq-holdings.csv` goes through the same checks and is converted.
+
+**Reason.** On 2026-12-28 `api.nasdaq.com` accepted connections and then sent nothing, to `requests` and to curl, whatever the User-Agent. That points to bot filtering, so a longer timeout doesn't help. The 2026-12-24 Invesco list holds 101 names and matches the 2026-12-21 reconstitution.
+
+**Rejected.** Disguising the client further to get past Nasdaq's block. Dating an undated list with today's date.

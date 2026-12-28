@@ -20,31 +20,33 @@ read `holdings/<etf>-holdings.csv` and keep it fresh on their own (#8, D26).
   `--allow-stale` accepts the old file, or the bundled static list, and marks the
   run STALE (Source line and export header).
 
-| Universe | Source (checked 2026-11-23) | Label shown | Tickers |
+| Universe | Source | Label shown | Tickers |
 |---|---|---|---|
-| `qqq` | `https://api.nasdaq.com/api/quote/list-type/nasdaq100` (JSON; `data.date` is the as-of) | `Nasdaq-100 index constituents (Nasdaq API, as-of <date>)` | 90–110 |
+| `qqq`, first | `https://dng-api.invesco.com/cache/v1/accounts/en_US/shareclasses/QQQ/holdings/fund?idType=ticker&productType=ETF` (JSON; `effectiveBusinessDate` is the as-of; checked 2026-12-28) | `Invesco QQQ holdings (invesco.com, as-of <date>)` | 90–110 |
+| `qqq`, if that fails | `https://api.nasdaq.com/api/quote/list-type/nasdaq100` (JSON; `data.date` is the as-of) | `Nasdaq-100 index constituents (Nasdaq API, as-of <date>)` | 90–110 |
 | `arkk` | `https://assets.ark-funds.com/fund-documents/funds-etf-csv/ARK_INNOVATION_ETF_ARKK_HOLDINGS.csv` | `ARK ARKK holdings CSV (ark-funds.com), as-of <date>` | 20–70 |
 | `spy` | Wikipedia S&P 500 list, live fetch (no file here) | `Wikipedia (live fetch; page freshness not verified)` | 495–510 |
 | `mid` / `sp400` | Wikipedia S&P 400 list, live fetch (no file here) | `Wikipedia (live fetch; page freshness not verified)` | 395–410 |
 
-**QQQ uses the index list, not Invesco's file.** Invesco's QQQ holdings download
-endpoint rejects scripted requests (HTTP 406), so it has no stable direct URL. QQQ
-fully replicates the Nasdaq-100, so the index constituents are the right set. They
-are labelled as the index list, never as "Invesco QQQ holdings". The Nasdaq
-endpoint is public but unofficial, so expect it to break eventually. When it does,
-the run fails loudly.
+**QQQ uses Invesco's file first (#89, D28).** The file also holds cash and a future,
+some with ticker-like symbols (`USD`), so rows are kept by security type. A type the
+tool doesn't know fails the source instead of being guessed. The Nasdaq index list is
+the second source: QQQ fully replicates the Nasdaq-100, so it is the right set, and it
+is labelled as the index list. Since December 2026 `api.nasdaq.com` drops scripted
+requests without an answer, so expect a 30-second wait before that failure. Both
+endpoints are public but undocumented. When both fail, the run fails loudly.
 
-Both endpoints reject non-browser User-Agents. The downloader sends a browser-style
-one.
+ARK and Nasdaq get a browser-style User-Agent; Invesco and Wikipedia get the project's
+own.
 
 **SPY, possible future source:** SSGA publishes an official daily SPY holdings file
 (xlsx) on ssga.com. It isn't used yet.
 
 ## Manual download (when a refresh fails)
 
-1. **QQQ:** save the Nasdaq-100 constituents as `holdings/qqq-holdings.csv`. Either
-   convert the Nasdaq API JSON to columns `Date,Fund,Name,Ticker`, or save the
-   official Invesco QQQ holdings CSV from invesco.com.
+1. **QQQ:** open either `qqq` URL above in a browser and save the page as
+   `holdings/qqq-holdings.csv`, JSON and all. The next run checks it like a download
+   and converts it. A CSV with the columns `Date,Fund,Name,Ticker` works too.
    **ARKK:** download the CSV from the URL above, saved as `holdings/arkk-holdings.csv`.
 2. Rerun. A file without a date column is aged by its modification time.
 

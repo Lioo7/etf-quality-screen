@@ -17,6 +17,7 @@ from etf_screen import cli, constituents, export
 from etf_screen.constituents import holdings_from_csv, resolve
 
 TODAY = date(2026, 11, 23)
+REAL_HTTP_GET = constituents._http_get  # conftest blocks the module attribute per test
 
 
 def _us(d: date) -> str:
@@ -38,15 +39,43 @@ def _nasdaq_json(as_of: date, n: int = 100) -> str:
     }})
 
 
+# The non-equity rows of the live file of 2026-12-24, trimmed to the fields read. USD and
+# USDPDV look like tickers, so only the security type tells them from a stock.
+_INVESCO_NON_EQUITY = [
+    {"ticker": "USD", "issuerName": "CASH &amp; EQUIVALENTS", "securityTypeCode": "CURR"},
+    {"ticker": "NQH7", "issuerName": "CME E-Mini NASDAQ 100 Index Future",
+     "securityTypeCode": "IFUT"},
+    {"ticker": None, "issuerName": "CASH COLLATERAL", "securityTypeCode": "CURRCOL"},
+    {"ticker": None, "issuerName": "CONTRA FUTURE NASDAQ 100 E-MINI MAR27NQH7",
+     "securityTypeCode": "SYN"},
+    {"ticker": "USDPDV", "issuerName": "USD Pending Dividends", "securityTypeCode": "CURR"},
+]
+
+
+def _invesco_json(as_of: date, n: int = 101, extra=(), **top) -> str:
+    codes = {0: "ADR", 1: "DRNY"}
+    rows = [{"ticker": f"V{chr(65 + i // 26)}{chr(65 + i % 26)}",
+             "issuerName": f"A&amp;B {i}", "securityTypeCode": codes.get(i, "COM")}
+            for i in range(n)]
+    rows += _INVESCO_NON_EQUITY + list(extra)
+    return json.dumps({
+        "cusip": "QQQ", "effectiveDate": (as_of + timedelta(days=1)).isoformat(),
+        "effectiveBusinessDate": as_of.isoformat(),
+        "totalNumberOfHoldings": len(rows), "holdings": rows, **top})
+
+
 class FakeFetch:
-    def __init__(self, payload=None, exc=None):
-        self.payload, self.exc, self.calls = payload, exc, []
+    """Answers every URL with ``payload`` / ``exc``, or per URL from ``by_url``."""
+
+    def __init__(self, payload=None, exc=None, by_url=None):
+        self.payload, self.exc, self.by_url, self.calls = payload, exc, by_url, []
 
     def __call__(self, url):
         self.calls.append(url)
-        if self.exc:
-            raise self.exc
-        return self.payload
+        answer = self.by_url[url] if self.by_url else (self.exc or self.payload)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 def _resolve(etf, tmp_path, fetch, **kw):
@@ -89,16 +118,80 @@ def test_missing_file_is_downloaded(tmp_path):
     assert len(h.tickers) == 30
 
 
-def test_qqq_refreshes_from_nasdaq_index_api_with_honest_label(tmp_path):
-    fetch = FakeFetch(_nasdaq_json(TODAY - timedelta(days=3)))
+def test_qqq_refreshes_from_invesco_holdings_with_its_own_date(tmp_path):
+    fetch = FakeFetch(_invesco_json(TODAY - timedelta(days=3)))
     h = _resolve("QQQ", tmp_path, fetch)
-    assert fetch.calls == [constituents.NASDAQ100_URL]
-    assert len(h.tickers) == 100 and h.as_of == "2026-11-20"
-    assert h.source == "Nasdaq-100 index constituents (Nasdaq API, as-of 2026-11-20)"
-    assert "Invesco" not in h.source
+    assert fetch.calls == [constituents.INVESCO_QQQ_URL]
+    assert len(h.tickers) == 101  # equities and ADRs; no cash, no future
+    assert not {"USD", "USDPDV", "NQH7"} & set(h.tickers)
+    assert h.as_of == "2026-11-20"  # the business date, not effectiveDate or today
+    assert h.source == "Invesco QQQ holdings (invesco.com, as-of 2026-11-20)"
+    assert h.names["VAA"] == "A&B 0"
     # A later fresh read of the written file keeps the same label.
     again = _resolve("QQQ", tmp_path, FakeFetch(exc=AssertionError("no download")))
     assert again.source == h.source and again.tickers == h.tickers
+
+
+@pytest.mark.parametrize("invesco", [
+    OSError("HTTP 406"),
+    _invesco_json(TODAY - timedelta(days=20)),
+], ids=["http-error", "outdated"])
+def test_qqq_falls_back_to_the_nasdaq_index_list_with_its_own_label(tmp_path, capsys, invesco):
+    fetch = FakeFetch(by_url={constituents.INVESCO_QQQ_URL: invesco,
+                              constituents.NASDAQ100_URL: _nasdaq_json(TODAY)})
+    h = _resolve("QQQ", tmp_path, fetch)
+    assert fetch.calls == [constituents.INVESCO_QQQ_URL, constituents.NASDAQ100_URL]
+    assert len(h.tickers) == 100
+    assert h.source == "Nasdaq-100 index constituents (Nasdaq API, as-of 2026-11-23)"
+    assert f"NOTE: QQQ: {constituents.INVESCO_QQQ_URL} failed" in capsys.readouterr().err
+
+
+def test_only_hosts_that_need_it_get_a_browser_user_agent(monkeypatch):
+    import requests
+    sent = {}
+
+    class Resp:
+        text = "ok"
+
+        def raise_for_status(self):
+            pass
+
+    def get(url, headers, timeout):
+        sent[url] = headers["User-Agent"]
+        return Resp()
+
+    monkeypatch.setattr(requests, "get", get)
+    urls = [constituents.INVESCO_QQQ_URL, constituents._WIKI["SPY"].url,
+            constituents.ARKK_URL, constituents.NASDAQ100_URL]
+    for url in urls:
+        REAL_HTTP_GET(url)
+    assert [sent[u].startswith("Mozilla") for u in urls] == [False, False, True, True]
+
+
+# --- manual download ---------------------------------------------------------
+
+@pytest.mark.parametrize("payload,label", [
+    (_invesco_json(TODAY), "Invesco QQQ holdings (invesco.com, as-of 2026-11-23)"),
+    (_nasdaq_json(TODAY), "Nasdaq-100 index constituents (Nasdaq API, as-of 2026-11-23)"),
+], ids=["invesco", "nasdaq"])
+def test_a_source_page_saved_by_hand_is_accepted_as_is(tmp_path, payload, label):
+    path = tmp_path / "qqq-holdings.csv"
+    path.write_text(payload)
+    h = _resolve("QQQ", tmp_path, FakeFetch(exc=AssertionError("must not download")))
+    assert h.source == label and len(h.tickers) >= 100
+    assert holdings_from_csv(path).tickers == h.tickers  # now a plain holdings CSV
+
+
+def test_an_outdated_page_saved_by_hand_is_refused(tmp_path):
+    (tmp_path / "qqq-holdings.csv").write_text(_invesco_json(TODAY - timedelta(days=30)))
+    with pytest.raises(ValueError, match=r"could not refresh QQQ.*stale \(as-of 2026-10-24\)"):
+        _resolve("QQQ", tmp_path, FakeFetch(exc=OSError("down")))
+
+
+def test_allow_stale_prefers_an_outdated_saved_page_to_the_static_list(tmp_path):
+    (tmp_path / "qqq-holdings.csv").write_text(_invesco_json(TODAY - timedelta(days=30)))
+    h = _resolve("QQQ", tmp_path, FakeFetch(exc=OSError("down")), allow_stale=True)
+    assert h.is_stale and h.as_of == "2026-10-24" and len(h.tickers) == 101
 
 
 # --- stale -> refresh fails --------------------------------------------------
@@ -130,8 +223,38 @@ def test_failed_refresh_is_loud_and_leaves_the_old_file(tmp_path, fetch):
     json.dumps({"data": {"date": "Nov 20, 2026", "data": {"rows": [{"symbol": None}]}}}),
 ])
 def test_qqq_nasdaq_failures_never_fall_back_silently(tmp_path, payload):
+    fetch = FakeFetch(by_url={constituents.INVESCO_QQQ_URL: OSError("down"),
+                              constituents.NASDAQ100_URL: payload})
     with pytest.raises(ValueError, match="could not refresh QQQ"):
-        _resolve("QQQ", tmp_path, FakeFetch(payload))
+        _resolve("QQQ", tmp_path, fetch)
+
+
+@pytest.mark.parametrize("payload,why", [
+    ("<html>maintenance</html>", "unexpected Invesco API response"),
+    (json.dumps({"holdings": None}), "unexpected Invesco API response"),
+    (_invesco_json(TODAY, effectiveBusinessDate=None), "unexpected Invesco API response"),
+    (_invesco_json(TODAY, totalNumberOfHoldings=300), "106 of 300 holdings"),
+    (_invesco_json(TODAY, n=80), "80 tickers, expected 90-110"),
+    (_invesco_json(TODAY - timedelta(days=20)), "as-of 2026-11-03, not within 14 days"),
+    (_invesco_json(TODAY, extra=[{"ticker": "ZZZ", "securityTypeCode": "NEW"}]),
+     "unknown security type 'NEW'"),  # never guess whether it is a stock
+    (_invesco_json(TODAY, extra=[{"ticker": None, "securityTypeCode": "COM"}]),
+     "row without a usable symbol"),
+], ids=["html", "null-rows", "no-date", "truncated", "count", "outdated", "new-type",
+        "no-symbol"])
+def test_qqq_invesco_failures_are_loud_and_leave_the_old_file(tmp_path, payload, why):
+    path = tmp_path / "qqq-holdings.csv"
+    old = "Date,Ticker\n10/01/2026,AAPL\n"
+    path.write_text(old)
+    fetch = FakeFetch(by_url={constituents.INVESCO_QQQ_URL: payload,
+                              constituents.NASDAQ100_URL: OSError("Read timed out")})
+    with pytest.raises(ValueError) as exc:
+        _resolve("QQQ", tmp_path, fetch)
+    msg = str(exc.value)
+    assert why in msg and "Read timed out" in msg  # both sources are explained
+    assert constituents.INVESCO_QQQ_URL in msg and str(path) in msg and "Download" in msg
+    assert path.read_text() == old
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["qqq-holdings.csv"]
 
 
 def test_cli_exits_non_zero_when_refresh_fails(tmp_path, monkeypatch, capsys):

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`--universe qqq` refreshes again (#89, D28).** Nasdaq's API stopped answering scripts,
+  so the QQQ list now comes from Invesco's own holdings API, dated by the file. The Nasdaq
+  index list is the second source. If both fail, the error explains each one, and either
+  source's page saved from a browser as `holdings/qqq-holdings.csv` is accepted as it is.
+
 - **Works with Yahoo's December 2026 statement change (#84, D27).** Requires
   `yfinance>=1.9.0`: older versions skip nearly every name with "no diluted share
   history". The new revenue codes are wrong or defined differently for some names (HON,
