@@ -67,7 +67,9 @@ _COMPANY_FIELDS = (
 # holds the annual fallback for a name that now screens on its exact TTM.
 # v12 (#84): revenue is cross-checked against cost + gross profit, and the annual basis
 # matches fiscal years; a v11 entry may hold a wrong quarter or two different years.
-_CACHE_SCHEMA = "v12"
+# v13 (#90): annual lines come from the matched fiscal years only; a v12 entry may hold
+# an older year's capex, SBC, net income, EBIT or share counts.
+_CACHE_SCHEMA = "v13"
 
 # Growth from a fiscal-year pair (#67, D22): within this many days of the newest
 # quarter the latest FY IS the trailing year (exact pair); up to the max lag (three
@@ -709,9 +711,10 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
         if capex_q is None:
             # annual, or a precise skip
             annual_reason = capex_gap or "quarterly capex not reported by source"
-        elif (sbc_q is None and _labeled_row(a_cf, _SBC) and _annual_usable(a_inc, a_cf)):
-            # Only when the annual statements can carry the name: otherwise keep TTM with
-            # the flagged assumed-zero SBC rather than turn a screenable name into a skip.
+        elif sbc_q is None and _annual_usable(a_inc, a_cf):
+            # Only when the matched fiscal years can carry the name and report SBC:
+            # otherwise keep TTM with the flagged assumed-zero SBC rather than turn a
+            # screenable name into a skip, or trade TTM for the same zero (#90).
             annual_reason = sbc_gap or "quarterly SBC not reported by source"
         if annual_reason:
             ttm_ok = False
@@ -753,7 +756,6 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
                 f"operating cash flow from yfinance")
         low_conf.extend(f"FY {_day(y)} not used: revenue and operating cash flow not both "
                         f"reported" for y in unmatched)
-        shares_a = _row(fy_inc, _SHARES)
         if len(rev_a) < 2:
             why = f"; {annual_reason}" if annual_reason else ""
             raise DataUnavailable(
@@ -765,8 +767,13 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
             raise DataUnavailable(
                 f"{ticker}: newest two fiscal years are {span} days apart "
                 f"(fiscal-year change) - no like-for-like growth pair from yfinance")
-        if len(shares_a) < 2:
+        # Every line below is read at these two years, never an older one (#90).
+        fy_years = sorted(_labeled_row(fy_inc, _REV), reverse=True)[:2]
+        if not _row(fy_inc, _SHARES):
             raise DataUnavailable(f"{ticker}: no diluted share history from yfinance")
+        shares_a, shares_gap = _year_line(fy_inc, _SHARES, fy_years, "diluted shares")
+        if shares_gap:
+            raise DataUnavailable(f"{ticker}: {shares_gap} from yfinance")
         if fy_cf is None:
             raise DataUnavailable(f"{ticker}: insufficient cash-flow history from yfinance")
         revenue_ttm, revenue_prior = rev_a[0], rev_a[1]
@@ -775,8 +782,8 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
         low_conf.append(f"metrics on ANNUAL basis ({annual_reason or 'no TTM growth pair'})")
 
         def amount(labels):
-            vals = _row(cf, labels)
-            return (vals[0], True) if vals else (None, False)
+            vals = _year_line(cf, labels, fy_years[:1], "cash flow")[0]
+            return (vals[0], True) if vals is not None else (None, False)
 
     ocf, ocf_found = amount(_OCF)
     capex_raw, capex_found = amount(_CAPEX)
@@ -795,15 +802,22 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     if not ocf_found or not capex_found:
         missing = " and ".join(n for n, found in (("operating cash flow", ocf_found),
                                                   ("capex", capex_found)) if not found)
-        raise DataUnavailable(f"{ticker}: {basis} {missing} unavailable from yfinance")
+        capex_gap = (_year_line(cf, _CAPEX, fy_years[:1], "capex")[1]
+                     if basis == "annual" and ocf_found else None)
+        # Reported, but not for this year: dated, still data health's one capex cause.
+        when = (f" for {_day(fy_years[0])}"
+                if capex_gap and " missing for " in capex_gap else "")
+        raise DataUnavailable(f"{ticker}: {basis} {missing} unavailable from yfinance{when}")
     capex = abs(capex_raw)
 
     sbc_raw, sbc_found = amount(_SBC)
     sbc_assumed_zero = not sbc_found
     sbc = sbc_raw if sbc_found else 0.0
-    sbc_gap = _window_line(q_cf, _SBC, window, "SBC")[1] if basis == "TTM" else None
+    sbc_gap = (_window_line(cf, _SBC, window, "SBC") if basis == "TTM"
+               else _year_line(cf, _SBC, fy_years[:1], "SBC"))[1]
     if sbc_assumed_zero and sbc_gap and " missing for " in sbc_gap:
         # The row exists but one window quarter is empty: never a 3-quarter sum (#71).
+        # Same for the matched fiscal year: never an older year's SBC (#90).
         low_conf.append(f"{sbc_gap} - assumed 0")
     elif sbc_assumed_zero:
         low_conf.append("SBC not reported by source - assumed 0")
@@ -815,9 +829,11 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     if basis == "TTM":
         net_income_ttm = sum(lines["net income"])  # in the window: checked above
     else:
-        ni_vals = _row(fy_inc, _NET_INCOME)
-        if not ni_vals:
-            raise DataUnavailable(f"{ticker}: net income unavailable from yfinance")
+        ni_vals, ni_gap = _year_line(fy_inc, _NET_INCOME, fy_years[:1], "net income")
+        if ni_gap:
+            raise DataUnavailable(
+                f"{ticker}: {ni_gap} from yfinance" if " missing for " in ni_gap
+                else f"{ticker}: net income unavailable from yfinance")
         net_income_ttm = ni_vals[0]
 
     market_cap = info.get("marketCap")
@@ -857,18 +873,17 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     # NaN so ROIC is treated as not-computable (advisory), never a false reject.
     # A gap inside the TTM window stays advisory too (#71): NaN with the dated note,
     # never a basis switch, so ROIC can't move a verdict through the basis.
-    ebit_gap = None
     if basis == "TTM":
         ebit_q, ebit_gap = _window_line(q_inc, _EBIT, window, "operating income (EBIT)")
         operating_income = sum(ebit_q) if ebit_q is not None else None
     else:
-        ebit_vals = _row(fy_inc, _EBIT)
-        operating_income = ebit_vals[0] if ebit_vals else None
+        ebit_a, ebit_gap = _year_line(fy_inc, _EBIT, fy_years[:1], "operating income (EBIT)")
+        operating_income = ebit_a[0] if ebit_a is not None else None
     if operating_income is None:
         operating_income = float("nan")
         dated = ebit_gap and " missing for " in ebit_gap
         low_conf.append(
-            f"{ebit_gap.removeprefix('quarterly ')} - ROIC not computable" if dated
+            f"{ebit_gap.partition(' ')[2]} - ROIC not computable" if dated
             else "operating income (EBIT) not reported - ROIC not computable")
 
     # Balance-sheet snapshot (most-recent column). Cash / total assets / total
@@ -944,15 +959,34 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     )
 
 
+def _year_line(df, labels, years, name: str) -> tuple[list | None, str | None]:
+    """A line's values at exactly these fiscal years, or ``(None, reason)`` (#90).
+
+    The annual counterpart of ``_window_line``: a year without a value is a gap,
+    reported with its date, and never an older year's figure.
+    """
+    row = _labeled_row(df, labels)
+    if not row:
+        return None, f"annual {name} not reported by source"
+    for y in years:
+        if y not in row:
+            return None, f"annual {name} missing for {_day(y)}"
+    return [row[y] for y in years], None
+
+
 def _annual_usable(a_inc, a_cf) -> bool:
-    """True when the annual statements can carry a company on their own (#58)."""
+    """True when the matched fiscal years can carry a company, SBC included (#58, #90)."""
     a_inc, a_cf, _ = _matched_years(a_inc, a_cf)
-    span = _fy_span_days(_labeled_row(a_inc, _REV))
+    rev = _labeled_row(a_inc, _REV)
+    span = _fy_span_days(rev)
     if span is not None and not 350 <= span <= 380:
         return False  # the annual branch refuses this pair of years
-    return (len(_row(a_inc, _REV)) >= 2 and len(_row(a_inc, _SHARES)) >= 2
-            and bool(_row(a_inc, _NET_INCOME)) and bool(_row(a_cf, _OCF))
-            and bool(_row(a_cf, _CAPEX)))
+    years = sorted(rev, reverse=True)[:2]
+    return len(years) == 2 and all(
+        _year_line(df, labels, at, "")[0] is not None
+        for df, labels, at in ((a_inc, _SHARES, years), (a_inc, _NET_INCOME, years[:1]),
+                               (a_cf, _OCF, years[:1]), (a_cf, _CAPEX, years[:1]),
+                               (a_cf, _SBC, years[:1])))
 
 
 def _statement_currency_cap(ticker, market_cap, price_ccy, stmt_ccy, fx_lookup):
