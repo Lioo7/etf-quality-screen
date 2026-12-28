@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Works with Yahoo's December 2026 statement change (#84, D27).** Requires
+  `yfinance>=1.9.0`: older versions skip nearly every name with "no diluted share
+  history". The new revenue codes are wrong or defined differently for some names (HON,
+  MO), so Total Revenue is checked against Cost Of Revenue + Gross Profit, and a name
+  that disagrees uses the sum everywhere. The annual basis uses only fiscal years with
+  both revenue and operating cash flow, and an absent Operating Cash Flow row is derived
+  from Free Cash Flow and capex (ASML). Every repair is flagged. Data health counts
+  corrected and unchecked revenue, and warns "the data source probably changed" when
+  most names skip for one cause. `Financial Conglomerates` (VOYA) is now
+  `NOT_APPLICABLE`. Cache schema `v12`.
+
 - **`NOT_APPLICABLE` for balance-sheet financials (#9, D2).** Banks, insurers, securities
   brokers, asset managers and lenders are set aside before any metric math, in their own
   report section and with the reason in the export, instead of passing or failing on

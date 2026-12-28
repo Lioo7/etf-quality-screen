@@ -28,9 +28,9 @@ def _co(ticker, sector="Technology", fwd_pe=28, growth=22, **kw):
     return c
 
 
-def _health(results, skipped=(), source="Wikipedia", as_of=RUN, stale=False):
+def _health(results, skipped=(), source="Wikipedia", as_of=RUN, stale=False, **kw):
     return compute_health(results, list(skipped), source=source, as_of=as_of,
-                          stale=stale, run_date=RUN)
+                          stale=stale, run_date=RUN, **kw)
 
 
 def _text(h):
@@ -199,6 +199,47 @@ def test_same_sourcing_cause_warns_with_every_ticker():
         "could not source, no diluted share history from yfinance: 2 (APH, ASML)")
     assert h.warnings == ["2 names skipped for the same cause, no diluted share history "
                           "from yfinance: APH, ASML"]
+
+
+SOURCE_CHANGED = "the data source probably changed; check the yfinance version"
+
+
+@pytest.mark.parametrize("ok, skips, warns", [
+    (0, 503, True),   # yfinance 1.4.1 on 2026-12-28: every name lost its share row (#84)
+    (4, 5, True),     # 5 of 9
+    (5, 5, False),    # exactly half is not most
+    (0, 4, False),    # too few names to tell
+])
+def test_most_names_skipped_for_one_cause_points_at_the_source(ok, skips, warns):
+    skipped = [_skip(f"T{i}", drop_inc="Diluted Average Shares") for i in range(skips)]
+    h = _health(_ok(ok), skipped)
+    assert (SOURCE_CHANGED in _text(h)) is warns
+    if warns:  # one warning, with a count instead of every ticker
+        assert h.warnings == [
+            f"{skips} of {ok + skips} names skipped for one cause, no diluted share "
+            f"history from yfinance: {SOURCE_CHANGED}"]
+
+
+def test_mass_capex_skip_points_at_the_source_once():
+    h = _health(_ok(1), _capex_skips(9))
+    assert len(h.warnings) == 1 and SOURCE_CHANGED in h.warnings[0]
+
+
+@pytest.mark.parametrize("provider, reason", [
+    ("yfinance", "timed out after 60 s"),
+    ("fmp", "unexpected error: 429 Client Error"),
+    ("fmp", "balance sheet missing cash / total assets / total equity"),
+    ("mock", "no mock data")])
+def test_a_mass_skip_yfinance_did_not_cause_does_not_blame_it(provider, reason):
+    skipped = [Skipped(f"T{i}", reason) for i in range(9)]
+    h = _health(_ok(1), skipped, provider=provider)
+    assert h.warnings and SOURCE_CHANGED not in _text(h)
+
+
+def test_the_run_passes_its_provider_to_the_health_block(capsys):
+    main(["--provider", "mock", "--tickers", "A1,A2,A3,A4,A5,A6"])
+    out = capsys.readouterr().out
+    assert "6 names skipped for the same cause" in out and SOURCE_CHANGED not in out
 
 
 def test_usual_capex_gap_is_a_fact_not_a_warning():
@@ -420,3 +461,20 @@ def test_unchecked_watchlist_name_warns_and_a_rejected_one_does_not():
     h = _health([rej])
     assert _fact(h, "applicability not checked") == "applicability not checked: 1"
     assert h.warnings == []
+
+
+def test_corrected_and_unchecked_revenue_are_facts_naming_the_shortlist():
+    results = [evaluate(_co(t, revenue_check=v, **kw)) for t, v, kw in (
+        ("GOOD", "ok", {}), ("FIXED", "corrected", {}),
+        ("REJ", "corrected", {"revenue_ttm_prior": 30000}), ("BARE", "not checked", {}))]
+    h = _health(results)
+    assert _fact(h, "revenue from Cost Of Revenue") == (
+        "revenue from Cost Of Revenue + Gross Profit (Total Revenue wrong or absent): 2 "
+        "(PASS/WATCHLIST: FIXED)")
+    assert _fact(h, "revenue not cross-checked") == (
+        "revenue not cross-checked (no cost or gross profit rows): 1 (PASS/WATCHLIST: BARE)")
+    assert h.warnings == []
+
+
+def test_revenue_check_facts_are_absent_when_the_provider_does_not_check():
+    assert not any("revenue" in f for f in _health(_ok(3)).facts)

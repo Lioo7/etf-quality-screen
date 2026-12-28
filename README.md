@@ -73,7 +73,7 @@ one except `PRE_REVENUE`, and is never ranked. The rule
 
 | Yahoo industry (`Financial Services`) | Treatment | Examples |
 | --- | --- | --- |
-| Banks, Capital Markets, Asset Management, Insurance (all but brokers), Mortgage Finance | `NOT_APPLICABLE` | JPM, GS, AMP, PGR |
+| Banks, Capital Markets, Asset Management, Insurance (all but brokers), Mortgage Finance, Financial Conglomerates | `NOT_APPLICABLE` | JPM, GS, AMP, PGR, VOYA |
 | Credit Services, total assets ≥ 3.0× revenue | `NOT_APPLICABLE` | COF, SYF, AXP |
 | Credit Services, total assets < 3.0× revenue | screened | V, MA, PYPL |
 | Financial Data & Stock Exchanges, Insurance Brokers, Shell Companies | screened | CME, SPGI, AON |
@@ -320,10 +320,10 @@ Balance-sheet financials such as COF and AMP are not screened at all: see
 Every run prints a **Data health** block under the header and writes the same lines to
 the export header. Facts are always listed: the age of the constituent list, skipped
 names grouped by cause, values assumed to be 0 (with any PASS or WATCHLIST name that
-relies on one), names whose applicability could not be checked, how many names are on TTM or annual figures and why, where the growth
+relies on one), names whose applicability or revenue could not be checked, how many names had their revenue corrected, how many are on TTM or annual figures and why, where the growth
 figure came from, and what the SEC fill did. A `WARNING` marks a pattern that suggests
 a sourcing problem rather than a company problem, such as two names skipped for the same
-unusual cause, a shortlisted name with no industry label, or one sector holding most of the INSUFFICIENT_HISTORY names. A warning
+unusual cause, most names skipped for one cause (Yahoo probably changed: check the yfinance version), a shortlisted name with no industry label, or one sector holding most of the INSUFFICIENT_HISTORY names. A warning
 means "look here": it never changes a verdict, a track or the ranking.
 
 ### Exporting
@@ -524,6 +524,13 @@ over:**
   quarterly capex (or SBC the annual statement reports), typical of foreign
   filers, also forces the annual basis. Market cap is converted to the
   statement currency before P/S when the two differ (D18).
+- **Yahoo's revenue row is cross-checked** (D27). Since December 2026 Yahoo serves
+  revenue under new codes that are wrong or defined differently for some names. When it
+  differs by more than 1% from Cost Of Revenue + Gross Profit in any period, the name
+  uses that sum in every period. The annual basis uses only fiscal years with both
+  revenue and operating cash flow, and a missing Operating Cash Flow row is Free Cash
+  Flow minus (negative) capex. Every repair is flagged in `low_confidence`. Needs
+  `yfinance>=1.9.0`.
 - **A quarter missing from Yahoo's window is filled from SEC filings** (D25).
   Every TTM line reads one dated, gap-free window of quarters (D23). When Yahoo
   has a hole in it, the screen takes that quarter's value from the company's

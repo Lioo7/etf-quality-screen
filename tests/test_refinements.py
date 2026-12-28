@@ -114,8 +114,8 @@ def test_five_quarters_with_a_gap_fall_back_to_annual():
                    "Stock Based Compensation": [2] * 4}, 4)
     a_inc = _annual({"Total Revenue": [400, 350], "Diluted Average Shares": [10, 11],
                      "Net Income": [70, 55]}, 2)
-    a_cf = _annual({"Operating Cash Flow": [118], "Capital Expenditure": [-18],
-                    "Stock Based Compensation": [9]}, 1)
+    a_cf = _annual({"Operating Cash Flow": [118, 100], "Capital Expenditure": [-18, -15],
+                    "Stock Based Compensation": [9, 8]}, 2)
     c = _extract_yf("TST", q_inc=q_inc, a_inc=a_inc, q_cf=q_cf, a_cf=a_cf, info=INFO)
     assert c.basis == "annual"
     assert c.revenue_latest_q is None and c.revenue_year_ago_q is None
@@ -138,8 +138,8 @@ def test_annual_basis_uses_annual_cashflow_for_consistency():
                      "Net Income": [70, 55]}, 2)
     q_cf = _frame({"Operating Cash Flow": [30] * 4, "Capital Expenditure": [-5] * 4,
                    "Stock Based Compensation": [2] * 4}, 4)
-    a_cf = _annual({"Operating Cash Flow": [118], "Capital Expenditure": [-18],
-                    "Stock Based Compensation": [9]}, 1)
+    a_cf = _annual({"Operating Cash Flow": [118, 100], "Capital Expenditure": [-18, -15],
+                    "Stock Based Compensation": [9, 8]}, 2)
     c = _extract_yf("TST", q_inc=q_inc, a_inc=a_inc, q_cf=q_cf, a_cf=a_cf, info=INFO)
     assert c.basis == "annual"
     # OCF/capex/SBC/net income come from the ANNUAL statement, not the quarter sum.

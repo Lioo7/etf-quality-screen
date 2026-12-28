@@ -157,6 +157,10 @@ def test_pull_one_reports_an_extraction_error_instead_of_swallowing_it():
             return lambda *a, **k: None
 
         @staticmethod
+        def _repair_statements(*frames):
+            return (*frames, [], None)
+
+        @staticmethod
         def _extract_yf(*a, **k):
             raise TypeError("unexpected keyword 'fy0_q_inc'")
 

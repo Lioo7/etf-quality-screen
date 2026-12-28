@@ -423,12 +423,14 @@ def pull_one(P, tk, t: str, fx_lookup) -> tuple[dict, str | None]:
          "info": P._info(tk), "estimates": P._yf_estimates(tk),
          "revenue_estimates": P._yf_revenue_estimates(tk),
          "earnings_history": P._yf_earnings_history(tk)}
-    try:
-        P._extract_yf(t, q_inc=d["q_inc"], a_inc=d["a_inc"], q_cf=d["q_cf"],
-                      a_cf=d["a_cf"], info=d["info"], q_bal=d["q_bal"],
+    try:  # the stored frames stay raw; the extraction reads them as the provider does
+        q_inc, a_inc, q_cf, a_cf, *_ = P._repair_statements(
+            d["q_inc"], d["a_inc"], d["q_cf"], d["a_cf"])
+        P._extract_yf(t, q_inc=q_inc, a_inc=a_inc, q_cf=q_cf,
+                      a_cf=a_cf, info=d["info"], q_bal=d["q_bal"],
                       a_bal=d["a_bal"], estimates=d["estimates"], fx_lookup=fx_lookup,
                       revenue_estimates=d["revenue_estimates"],
-                      earnings_history=d["earnings_history"], fy0_q_inc=d["q_inc"])
+                      earnings_history=d["earnings_history"], fy0_q_inc=q_inc)
     except P.DataUnavailable:
         pass
     except Exception as exc:
@@ -523,7 +525,9 @@ def cmd_snapshot(args) -> int:
             d = pickle.loads(path.read_bytes())
             if d["q_inc"] is None or d["q_cf"] is None:
                 continue
-            _, _, notes = P._sec_fill(t, d["q_inc"], d["q_cf"], d["info"], client, day)
+            q_inc, _, q_cf, *_ = P._repair_statements(
+                d["q_inc"], d["a_inc"], d["q_cf"], d["a_cf"])
+            _, _, notes = P._sec_fill(t, q_inc, q_cf, d["info"], client, day)
             sec_names += 1
             if any(n.startswith("SEC fill failed") for n in notes):
                 sec_failed.append(t)
