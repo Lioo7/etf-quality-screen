@@ -2,8 +2,9 @@
 
 1. ``otc_adr_data_suspect`` — 5-letter OTC ADR convention (ends in Y or F);
    Yahoo routinely publishes broken caps/statements for these lines.
-2. ``financial_sector_note`` — Financial Services names are balance-sheet
-   businesses; leverage/FCF/GM metrics are structurally unreliable.
+2. ``financial_sector_note`` — fee-based Financial Services names (V, CME) are
+   screened, but client or clearing balances can distort cash flow and leverage.
+   Balance-sheet financials never get here: tests/test_not_applicable.py (#9).
 """
 
 from etf_screen.export import COLUMNS, build_rows
@@ -43,13 +44,14 @@ def test_otc_adr_flag_absent_on_ordinary_ticker():
     assert not r.otc_adr_data_suspect
 
 
-def test_financial_sector_note_on_cof_like():
-    # COF-like: a Financial Services survivor fixture — annotation attaches,
+def test_financial_sector_note_on_a_payment_network():
+    # V-like: a fee-based Financial Services survivor — annotation attaches,
     # verdict unchanged from the non-financial twin.
-    fin = make("COF", 30000, 24000, 12000, 1500, 1500, 1000, 1010, 270000, 28, 22,
+    fin = make("V", 30000, 24000, 12000, 1500, 1500, 1000, 1010, 270000, 28, 22,
                net_income=6000)
     fin.sector = FINANCIAL_SERVICES_SECTOR
-    twin = make("COFX", 30000, 24000, 12000, 1500, 1500, 1000, 1010, 270000, 28, 22,
+    fin.industry = "Credit Services"
+    twin = make("VX", 30000, 24000, 12000, 1500, 1500, 1000, 1010, 270000, 28, 22,
                 net_income=6000)
     twin.sector = "Technology"
 
@@ -65,10 +67,11 @@ def test_financial_sector_note_on_cof_like():
 
 
 def test_financial_sector_note_never_changes_rejection():
-    fin = make("AMP", 50000, 46300, 18000, 3000, 2000, 2000, 2000, 600000, 24, 9,
+    fin = make("CME", 50000, 46300, 18000, 3000, 2000, 2000, 2000, 600000, 24, 9,
                net_income=9000)
     fin.sector = FINANCIAL_SERVICES_SECTOR
-    twin = make("AMPX", 50000, 46300, 18000, 3000, 2000, 2000, 2000, 600000, 24, 9,
+    fin.industry = "Financial Data & Stock Exchanges"
+    twin = make("CMEX", 50000, 46300, 18000, 3000, 2000, 2000, 2000, 600000, 24, 9,
                 net_income=9000)
     twin.sector = "Technology"
     r_fin, r_twin = evaluate(fin), evaluate(twin)
@@ -82,6 +85,7 @@ def test_honesty_flags_never_enter_rank_logic():
     c = make("KYCCF", 1000, 700, 400, 50, 50, 1000, 1000, 5000, None, 0.0,
              net_income=200)
     c.sector = FINANCIAL_SERVICES_SECTOR
+    c.industry = "Credit Services"
     r = evaluate(c)
     assert r.otc_adr_data_suspect and r.financial_sector_note
     assert rank([r]) == []
@@ -90,13 +94,14 @@ def test_honesty_flags_never_enter_rank_logic():
 def test_honesty_flags_exported():
     assert "otc_adr_data_suspect" in COLUMNS
     assert "financial_sector_note" in COLUMNS
-    fin = make("COF", 30000, 24000, 12000, 1500, 1500, 1000, 1010, 270000, 28, 22,
+    fin = make("V", 30000, 24000, 12000, 1500, 1500, 1000, 1010, 270000, 28, 22,
                net_income=6000)
     fin.sector = FINANCIAL_SERVICES_SECTOR
+    fin.industry = "Credit Services"
     otc = make("KYCCF", 1000, 700, 400, 50, 50, 1000, 1000, 5000, None, 0.0,
                net_income=200)
     rows = {row["ticker"]: row for row in build_rows([evaluate(fin), evaluate(otc)], [], {})}
-    assert rows["COF"]["financial_sector_note"] == FINANCIAL_SECTOR_NOTE
-    assert rows["COF"]["otc_adr_data_suspect"] is False
+    assert rows["V"]["financial_sector_note"] == FINANCIAL_SECTOR_NOTE
+    assert rows["V"]["otc_adr_data_suspect"] is False
     assert rows["KYCCF"]["otc_adr_data_suspect"] is True
     assert rows["KYCCF"]["financial_sector_note"] == ""

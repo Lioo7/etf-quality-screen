@@ -72,7 +72,8 @@ ATTRS = {
 CAUSES = ("basis", "growth", "rule40", "p_s", "peg", "net_debt_to_fcf", "sbc_pct",
           "roic", "goodwill_to_assets")
 STATUS_ORDER = ("PASS", "WATCHLIST", "NEEDS_DATA", "RECENT_IPO", "INSUFFICIENT_HISTORY",
-                "REJECTED", "PRE_REVENUE", "NOT_EVALUABLE", "SKIPPED", "ERROR")
+                "REJECTED", "NOT_APPLICABLE", "PRE_REVENUE", "NOT_EVALUABLE", "SKIPPED",
+                "ERROR")
 
 
 # --- pure diff ---------------------------------------------------------------------

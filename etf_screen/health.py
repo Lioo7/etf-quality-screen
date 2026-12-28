@@ -21,7 +21,7 @@ ASSUMED_ZERO_MIN = 5
 HISTORY_SECTOR_MIN = 3      # warn when one sector has >= 3 INSUFFICIENT_HISTORY names ...
 HISTORY_SECTOR_SHARE = 0.70  # ... and >= 70% of all of them
 SOURCING_CAUSE_MIN = 2      # skips sharing one cause before it warns
-CAPEX_GAP_SHARE = 0.10      # the structural capex gap: >= 10% of attempted names ...
+CAPEX_GAP_SHARE = 0.04      # the structural capex gap: >= 4% of attempted names ...
 CAPEX_GAP_MIN = 5           # ... and >= 5 names
 EXAMPLE_TICKERS = 5
 ANNUAL_BASIS_SHARE = 0.50
@@ -32,8 +32,10 @@ PEG_LOW_SHARE = 0.35
 FX_SCALE_BAND = (0.5, 2.0)      # consensus-implied vs TTM earnings ratio (#46 audit)
 STALE_AGE_DAYS = 30
 
-#: Yahoo publishes no capex line for many banks, insurers and REITs (22 of 518 names
-#: on 2026-11-23), so this skip cause is expected at a low level.
+#: Yahoo publishes no capex line for some REITs (with VEEV, 9 of 518 names on 2026-11-23,
+#: 1.7%), so this skip cause is expected at a low level. Banks and insurers without one
+#: are NOT_APPLICABLE, not skipped (#9). Counting them it was 22 (4.2%), so the share also
+#: catches Yahoo dropping their industry labels.
 CAPEX_GAP_CAUSE = "annual capex unavailable from yfinance"
 
 # Provider note texts, matched here; the tests build them through the provider code.
@@ -127,6 +129,12 @@ def _fx_scale(r) -> tuple[str, float, float | None] | None:
 def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
                    run_date: str) -> DataHealth:
     h = DataHealth()
+    attempted = len(results) + len(skipped)
+    # A balance-sheet financial (#9) was never screened: its inputs say nothing about the
+    # run's metrics, so every figure below covers the screened names only.
+    screened = [r for r in results if not r.not_applicable]
+    not_applicable = len(results) - len(screened)
+    results = screened
     n = len(results)
 
     # constituents
@@ -142,14 +150,13 @@ def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
 
     # sourcing
     timeouts = sum("timed out" in s.reason for s in skipped)
-    h.facts.append(f"evaluated: {n}; could not source: {len(skipped)}; "
-                   f"timeouts: {timeouts}")
+    h.facts.append(f"evaluated: {n}; not applicable: {not_applicable}; "
+                   f"could not source: {len(skipped)}; timeouts: {timeouts}")
     if timeouts:
         h.warnings.append(f"{timeouts} fetch timeout(s): a re-run may recover them")
     causes: dict[str, list[str]] = {}
     for s in skipped:
         causes.setdefault(_skip_cause(s), []).append(s.ticker)
-    attempted = n + len(skipped)
     for cause, names in sorted(causes.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         k = len(names)
         h.facts.append(f"could not source, {cause}: {k} ({_examples(names)})")
@@ -158,11 +165,22 @@ def compute_health(results, skipped, *, source: str, as_of: str, stale: bool,
         if cause == CAPEX_GAP_CAUSE:
             if k >= CAPEX_GAP_MIN and k / attempted >= CAPEX_GAP_SHARE:
                 h.warnings.append(f"{k} of {attempted} names ({100 * k / attempted:.0f}%) "
-                                  f"skipped, {cause}: more than the usual bank / insurer "
-                                  f"/ REIT gap")
+                                  f"skipped, {cause}: more than the usual REIT gap; "
+                                  f"check that banks and insurers still carry an "
+                                  f"industry label")
         elif k >= SOURCING_CAUSE_MIN:
             h.warnings.append(f"{k} names skipped for the same cause, {cause}: "
                               f"{', '.join(names)}")
+
+    # applicability (#9): a lender that lost its label is screened like any other name
+    unchecked = [r for r in results if r.applicability_note]
+    kept = sorted(r.ticker for r in unchecked if r.passed or r.watchlist)
+    h.facts.append(f"applicability not checked: {len(unchecked)}"
+                   + (f" (PASS/WATCHLIST: {', '.join(kept)})" if kept else ""))
+    if kept:
+        h.warnings.append(f"applicability not checked for {len(kept)} PASS/WATCHLIST "
+                          f"name(s), {', '.join(kept)}: could be a balance-sheet "
+                          f"financial (D2); check the sector and industry")
 
     # assumed-zero fields
     for label, attr in (("SBC", "sbc_assumed_zero"),

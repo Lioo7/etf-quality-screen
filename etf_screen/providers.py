@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from . import sec
 from .cache import DiskCache
 from .screen import (EPS_DECLINE_NOTE, FMP_CAUSE, GROWTH_BLEND_NOTE, MIXED_BASIS_CAUSE,
-                     NON_US_CAUSE, ONE_OFF_UNAVAILABLE, AnnualPeriod, Company)
+                     NON_US_CAUSE, ONE_OFF_UNAVAILABLE, AnnualPeriod, Company, applicability)
 
 # Fields persisted to / restored from the disk cache.
 _COMPANY_FIELDS = (
@@ -82,6 +82,8 @@ _Q_STEP_DAYS = (77, 119)
 _Q_SPAN_DAYS = {4: (250, 300), 8: (600, 660)}
 _Q_MATCH_DAYS = 10
 
+#: Capex stays unknown (NaN) for a balance-sheet financial: the screen never reads it (#9).
+CAPEX_UNKNOWN_NOTE = "capex not reported by source - unknown (not needed: not screened)"
 #: Yahoo exposed no quote price, so current_price is the last history close (D20).
 PRICE_FROM_HISTORY_NOTE = "no quote price from source - current price is the last close"
 
@@ -659,6 +661,18 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
 
     ocf, ocf_found = amount(_OCF)
     capex_raw, capex_found = amount(_CAPEX)
+    # Sector and industry are never guessed. Absent -> "Unknown" / "".
+    sector = info.get("sector") or "Unknown"
+    industry = info.get("industry") or ""
+    bal = q_bal if q_bal is not None else a_bal
+    if not capex_found:
+        # Banks and insurers often publish no capex line. For a name the screen sets aside
+        # as NOT_APPLICABLE (D2) the line is unknown, not a reason to skip it; every other
+        # name still skips below. NaN is never 0: were it read, the name is NOT_EVALUABLE.
+        assets = _bal_amount(bal, _TOTAL_ASSETS) if bal is not None else None
+        if applicability(sector, industry, assets, revenue_ttm)[0]:
+            capex_raw, capex_found = float("nan"), True
+            low_conf.append(CAPEX_UNKNOWN_NOTE)
     if not ocf_found or not capex_found:
         missing = " and ".join(n for n, found in (("operating cash flow", ocf_found),
                                                   ("capex", capex_found)) if not found)
@@ -740,7 +754,6 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
 
     # Balance-sheet snapshot (most-recent column). Cash / total assets / total
     # equity are REQUIRED; goodwill and total debt get the assumed-zero treatment.
-    bal = q_bal if q_bal is not None else a_bal
     if bal is None:
         total_debt = cash = goodwill = 0.0
         total_assets = total_equity = 1000.0
@@ -766,9 +779,6 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
 
     name = info.get("shortName") or info.get("longName") or ticker
 
-    # Sector is informational context only; never guess it. Absent -> "Unknown".
-    sector = info.get("sector") or "Unknown"
-    industry = info.get("industry") or ""
     if sector == "Unknown":
         low_conf.append("sector not reported by source")
 
@@ -1624,7 +1634,7 @@ class FMPProvider(DataProvider):
         price = _pos_num(quote.get("price"))
         name = quote.get("name") or ticker
 
-        # Sector/industry/IPO date from the company profile (informational only).
+        # Sector / industry (applicability, D2) and IPO date from the company profile.
         sector, industry, ipo_date, price_ccy = "Unknown", "", None, None
         try:
             profile = self._get(f"profile/{ticker}")
