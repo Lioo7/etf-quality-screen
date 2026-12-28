@@ -196,7 +196,12 @@ history gates, SBC/dilution distorted by the offering, lockup expirations
 scheduling known supply shocks), and the long-run base rates for IPO-year
 buyers are hostile (Ritter). When the source exposes no first-trading date it
 is **not guessed**: the name is screened normally and flagged
-`ipo_date_unknown`.
+`ipo_date_unknown`. A listing date more than 10 days away from the first bar of
+Yahoo's price history counts as unknown too.
+
+**Delisted names.** Yahoo keeps serving a delisted company's statements and its
+last price. A name with no quote or price bar in the 10 days before the run is
+"could not source" (`no recent price from yfinance …: may be delisted`).
 
 **Gross-margin level & stability (advisory).** Gross margin is where pricing
 power shows up first: a high *and stable* margin through cycles means customers

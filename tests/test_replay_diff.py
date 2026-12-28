@@ -123,7 +123,8 @@ def _frames(balance=True):
 def _info(**kw):
     return {"marketCap": 1_000, "currentPrice": 100.0, "currency": "USD",
             "financialCurrency": "USD", "sector": "Technology", "shortName": "Test",
-            "firstTradeDateMilliseconds": 946_684_800_000, **kw}  # listed 2000-01-01
+            "firstTradeDateMilliseconds": 946_684_800_000,  # listed 2000-01-01
+            "regularMarketTime": 1_795_208_400, **kw}  # last trade 2026-11-20
 
 
 def test_pull_one_records_every_key_the_replay_stub_serves():
@@ -213,7 +214,8 @@ def test_worker_replays_a_synthetic_snapshot_through_the_current_code(tmp_path):
     names = {"GOOD": {**_frames(), "info": _info()},
              "EURO": {**_frames(), "info": _info(financialCurrency="EUR")},
              "NEWCO": {**_frames(), "info": _info(firstTradeDateMilliseconds=ipo_ms)},
-             "NOBAL": {**_frames(balance=False), "info": _info()}}
+             "NOBAL": {**_frames(balance=False), "info": _info()},
+             "GONE": {**_frames(), "info": _info(regularMarketTime=None)}}  # delisted (#91)
     for t, d in names.items():
         (snap / f"{t}.pkl").write_bytes(pickle.dumps(d))
     (snap / "tickers.json").write_text(json.dumps(sorted(names)))
@@ -238,3 +240,4 @@ def test_worker_replays_a_synthetic_snapshot_through_the_current_code(tmp_path):
         assert rows[t]["basis"] == "TTM"
     assert rows["NEWCO"]["status"] == "RECENT_IPO"
     assert rows["NOBAL"]["status"] == "SKIPPED"
+    assert rows["GONE"]["status"] == "SKIPPED" and "may be delisted" in rows["GONE"]["why"]

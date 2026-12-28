@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Delisted stocks are no longer screened (#91, D30).** Yahoo keeps serving a delisted
+  company's statements and last quote, with a false listing date, so AES and TECH showed up
+  as recent IPOs in the December snapshot. A name with no quote or price bar in the 10 days
+  before the run is now "could not source" (`may be delisted`). A listing date more than 10
+  days away from the first price bar is treated as unknown and flagged, so a wrong date
+  can't set aside a company that still trades. The 12-month seasoning rule is unchanged.
+  Cache schema `v14`.
+
 - **Annual figures all come from the same fiscal year (#90, D29).** A line missing in the
   latest year was silently read from an older one: ABNB used FY2022 capex with FY2025
   revenue. Capex, net income or diluted shares missing for that year is now "could not

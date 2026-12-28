@@ -43,6 +43,9 @@ paths: ["etf_screen/providers.py", "etf_screen/sec.py"]
   - a best-effort per-day `DiskCache("sec")` of trimmed facts, keyed with `sec.CACHE_SCHEMA`;
   - the user agent is never printed or put in an error.
 - **Market cap is in the statement currency (D18).** `_statement_currency_cap()` converts it when `financialCurrency` (FMP: `reportedCurrency`) differs from the price currency, via the shared `DataProvider._fx_rate`; no rate → `DataUnavailable`. Converted caps set `market_cap_converted`; the valuation-pass price comes from the traded price, so it is still shown (D20).
+- **Trading and listing date (#91, D30).** Both are pure helpers with a 10-day limit.
+  - `_require_trading()` runs in `_fetch_uncached` for every name, NOT_APPLICABLE included: the newest of `regularMarketTime` and the last price bar more than 10 days before the run, or neither present → `DataUnavailable` (`no recent price from yfinance (last <date>): may be delisted`). One of the two missing is fine.
+  - `_listing_date()` runs in `_extract_yf`: a source date more than 10 days from the first price bar, either way → `None` with a `first trading date contradicted: …` note. The first bar is never used as the date; no price history → the date is kept.
 - Price data: `history(period="max", auto_adjust=True)` (split/dividend-adjusted; a raw-close ATH would be meaningless after a split). `current_price` is the quote (`currentPrice` → `regularMarketPrice`), the last close only when neither exists (noted); FMP uses its quote price (D20). A failed price/IPO-date fetch flags `low_confidence` but never skips the name.
 - yfinance returns raw dollars, Mock uses $M: fine, every screen metric is a scale-invariant ratio.
 - Adding a `Company` field: update `_COMPANY_FIELDS` (cache round-trip) and populate it in every provider.

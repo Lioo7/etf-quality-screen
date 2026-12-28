@@ -22,7 +22,7 @@ import os
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import asdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from . import sec
 from .cache import DiskCache
@@ -69,7 +69,14 @@ _COMPANY_FIELDS = (
 # matches fiscal years; a v11 entry may hold a wrong quarter or two different years.
 # v13 (#90): annual lines come from the matched fiscal years only; a v12 entry may hold
 # an older year's capex, SBC, net income, EBIT or share counts.
-_CACHE_SCHEMA = "v13"
+# v14 (#91): a delisted name is skipped, and a listing date the price history contradicts
+# is unknown; a v13 entry may hold either.
+_CACHE_SCHEMA = "v14"
+
+# D30 (#91): the newest sign of trading may be this many days old (weekends, holidays) ...
+_MAX_PRICE_AGE_DAYS = 10
+# ... and the first price bar may differ from the source's listing date by this many.
+_LISTING_TOLERANCE_DAYS = 10
 
 # Growth from a fiscal-year pair (#67, D22): within this many days of the newest
 # quarter the latest FY IS the trailing year (exact pair); up to the max lag (three
@@ -467,6 +474,7 @@ class YFinanceProvider(DataProvider):
         except Exception:
             closes = None
         info = _info(tk)
+        _require_trading(ticker, info, closes, date.today())
         # Repaired once, first, so the SEC concept check and every reader of revenue or
         # operating cash flow see the same rows (#84).
         yahoo_q_inc, a_inc, q_cf, a_cf, repair_notes, revenue_check = _repair_statements(
@@ -933,9 +941,10 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
 
     # First trading date for the IPO-seasoning classification. Yahoo exposes it
     # as an epoch timestamp; absent -> None (flagged), the name screens normally.
-    ipo_date = _yf_first_trade_date(info)
-    if ipo_date is None:
-        low_conf.append("first trading date unknown - IPO seasoning not checked")
+    # A date the price history contradicts is unknown too (D30).
+    ipo_date, date_note = _listing_date(info, closes)
+    if date_note:
+        low_conf.append(date_note)
 
     # Price snapshot for entry timing and the valuation-pass price (informational).
     # current_price is the quote forward_pe and market cap reflect (D1, D20); the
@@ -1056,17 +1065,64 @@ def _yf_first_trade_date(info: dict) -> str | None:
     ``firstTradeDateMilliseconds``. Each is converted per its documented unit —
     the unit is never guessed from the value's magnitude.
     """
+    ts = info.get("firstTradeDateEpochUtc")
+    if ts:
+        day = _epoch_day(ts)
+    else:
+        day = _epoch_day(info.get("firstTradeDateMilliseconds"), per_second=1000)
+    return day.isoformat() if day else None
+
+
+def _epoch_day(ts, per_second: int = 1) -> date | None:
+    """The UTC day of an epoch timestamp, or None when it is absent or junk."""
     try:
-        ts = info.get("firstTradeDateEpochUtc")
-        if not ts:
-            ms = info.get("firstTradeDateMilliseconds")
-            ts = float(ms) / 1000.0 if ms else None
-        if not ts:
-            return None
-        from datetime import datetime, timezone
-        return datetime.fromtimestamp(float(ts), tz=timezone.utc).date().isoformat()
+        return datetime.fromtimestamp(float(ts) / per_second, tz=timezone.utc).date() \
+            if ts else None
     except (ValueError, TypeError, OverflowError, OSError):
         return None
+
+
+def _price_days(closes) -> list[date]:
+    """The days of the price history that hold a close, oldest -> newest."""
+    if closes is None:
+        return []
+    return [d.date() for d in closes.dropna().index]
+
+
+def _require_trading(ticker: str, info: dict, closes, today: date) -> None:
+    """Raise ``DataUnavailable`` for a stock that no longer trades (#91, D30).
+
+    Yahoo keeps serving a delisted company's statements with its last quote, so the
+    name would be screened on a frozen price. The newest of the quote time and the last
+    price bar decides: either can be missing when one Yahoo request fails.
+    """
+    days = _price_days(closes)[-1:]
+    quote_day = _epoch_day(info.get("regularMarketTime"))
+    if quote_day:
+        days.append(quote_day)
+    last = max(days, default=None)
+    if last is None or (today - last).days > _MAX_PRICE_AGE_DAYS:
+        seen = f"last {last}" if last else "no trade date"
+        raise DataUnavailable(
+            f"{ticker}: no recent price from yfinance ({seen}): may be delisted")
+
+
+def _listing_date(info: dict, closes) -> tuple[str | None, str | None]:
+    """``(ISO first trading date, note)``: None when unknown or contradicted (D30).
+
+    A true listing's price history starts on its listing date. When the two are more
+    than ``_LISTING_TOLERANCE_DAYS`` apart, neither is trusted: the first bar is never
+    used as the date. Without a price history there is nothing to contradict it.
+    """
+    listed = _yf_first_trade_date(info)
+    if listed is None:
+        return None, "first trading date unknown - IPO seasoning not checked"
+    first_bar = next(iter(_price_days(closes)), None)
+    if first_bar is None or (abs((first_bar - date.fromisoformat(listed)).days)
+                             <= _LISTING_TOLERANCE_DAYS):
+        return listed, None
+    return None, (f"first trading date contradicted: source says {listed}, price history "
+                  f"starts {first_bar} - treated as unknown, IPO seasoning not checked")
 
 
 def _yoy_quarter_pair(rev_by_col: dict) -> tuple[float | None, float | None]:

@@ -268,3 +268,17 @@ Capex, SBC, net income and operating income are now read at the newest matched y
 | CMI | no change | annual → TTM, still REJECTED | its only SBC value is FY2021 |
 
 **Rejected.** Using the newest year in which every line exists: it would screen COIN on FY2023. Filling the gap from SEC filings: out of scope for #90. Zero SBC for every name that lacks it: a company with high SBC and one blank year would pass the SBC gate. Skipping every name that lacks it: a company that never reports SBC is the case the sanctioned zero is for. An older year's SBC as a stand-in or an estimate: that is the bug this issue fixes.
+
+## D30 — A stock that no longer trades is not screened, and a contradicted listing date is unknown (2026-12-29)
+**Changes verdicts for delisted names (#91).** Gates, thresholds and the 12-month seasoning rule are unchanged. Both rules apply to the Yahoo provider only.
+
+- **No recent trade → could not source.** The newest sign of trading is the later of the quote time (`regularMarketTime`) and the last price bar. When it is more than 10 days before the run, or neither exists, the name is skipped: `no recent price from yfinance (last 2026-12-04): may be delisted`. This covers every name, NOT_APPLICABLE ones included. Two sources, because either can be missing when one Yahoo request fails. Ten days covers long weekends and holidays.
+- **A listing date more than 10 days from the first price bar, either way → unknown**, with a note. The name is then screened normally, as for any unknown date. The first bar is never used as the date. Without a price history nothing contradicts the date, so it is kept.
+
+**Reason.** On 2026-12-28 AES and TECH became RECENT_IPO, listed 2026-07-17. Both had been delisted in early December (Form 25-NSE filed 2026-12-02). Yahoo keeps serving a delisted company's statements and last quote, with that false listing date and a single price bar; KVUE has the same date. Such a stock can't be bought and its price is frozen, so no verdict on it is useful. Treating only the date as unknown would have let a delisted name reach PASS.
+
+**Effect.** 2026-11-23 snapshot: 0 changes. 2026-12-28 snapshot: AES and TECH, RECENT_IPO → could not source. Live on 2026-12-29: neither rule changes any of the 518 QQQ + SPY names, and all 518 have a first price bar on their listing date, including the recent listings (SPCX, MDLN) and spin-offs (HONA, Q, FDXF, VYLR). AES, TECH and KVUE, added as controls, are skipped. The cache schema moves to v14.
+
+**Limits.** A trading halt longer than 10 days is skipped too. A complete `overrides.json` entry still rescues a skipped name, as for any other cause. The raw snapshots hold no price history, so `replay_diff` exercises the trading rule through the quote time only, and not the listing-date rule.
+
+**Rejected.** SEC filing history: a private company can file for years before it lists (SPCX since 2002, RDDT since 2017), and SEC's ticker list drops delisted names. A price history longer than the listing date allows: a delisted name has one bar. The last split before the listing date: it misses KVUE, and the trading rule already covers AES and TECH. A note instead of a skip: the name could still be ranked.

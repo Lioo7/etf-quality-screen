@@ -10,8 +10,8 @@ Dev tooling, not part of ``etf_screen``. Run from the repo root:
 into ``data/snapshots/raw/<date>/`` (git-ignored), with ``fx.pkl`` (every FX pair the
 extraction asked for), ``tickers.json``, ``meta.json`` and, when ``SEC_USER_AGENT`` is
 set, the SEC companyfacts the D25 fill reads (``sec/``). Resumable: complete pickles
-are kept. No price history is stored: the IPO date comes from ``info``, and entry
-timing is advisory.
+are kept. No price history is stored: the IPO date and the last trade time come from
+``info``, and entry timing is advisory.
 
 ``diff`` checks each ref out into a temporary ``git worktree`` (``--b WORKTREE`` uses
 the working tree as is, uncommitted edits included) and replays the snapshot through
@@ -29,10 +29,11 @@ printed), reading ``<snapshot>/sec/``. ``--offline`` turns a cache miss into a
 failed fill instead of a request.
 
 Blind spots: no price history, so ``closes`` is always None (no entry timing / HOT,
-and ``current_price`` never falls back to the last close); a PR that touched those
-paths shows no change here. SEC facts are cached trimmed to the concepts the
-*snapshot-time* code maps (``sec._trim``), so a PR adding a concept without a
-``CACHE_SCHEMA`` bump replays without it offline.
+``current_price`` never falls back to the last close, and a listing date is never checked
+against the first price bar, D30); a PR that touched those paths shows no change here.
+SEC facts are cached trimmed to the concepts the *snapshot-time* code maps
+(``sec._trim``), so a PR adding a concept without a ``CACHE_SCHEMA`` bump replays without
+it offline.
 
 Snapshot format: pickles of yfinance's pandas frames, so they need a compatible
 pandas to load (versions are in ``meta.json``). Parquet / JSON is a #16 decision.
