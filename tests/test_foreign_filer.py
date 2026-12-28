@@ -114,13 +114,13 @@ def test_no_sbc_anywhere_stays_ttm_with_assumed_zero():
 
 
 def test_unusable_annual_statements_do_not_pull_a_ttm_name_off_ttm():
-    # Annual SBC exists but the annual income frame is unusable: keep TTM (assumed-0
-    # SBC, flagged) rather than turn a screenable name into a skip. Two revenue years
-    # keep the growth pair (D22); one share count makes the annual frame unusable.
-    c = _build(_no_sbc(), a_inc={"Total Revenue": [475, 400],
+    # Annual SBC exists but the annual income frame is unusable (one share count; two
+    # revenue years keep the D22 growth pair). The name stays on TTM, where zero SBC is
+    # known to be wrong, so it is skipped for SBC and not for the annual shares (#90).
+    with pytest.raises(DataUnavailable, match="recently reported SBC missing"):
+        _build(_no_sbc(), a_inc={"Total Revenue": [475, 400],
                                  "Diluted Average Shares": [10, NAN],
                                  "Net Income": [80, 70]})
-    assert c.basis == "TTM" and c.sbc_assumed_zero
 
 
 # --- statement-currency normalisation (D18) -------------------------------------

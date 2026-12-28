@@ -246,10 +246,15 @@ Each repair adds a `low_confidence` note. `Company.revenue_check` (`ok`, `correc
 Capex, SBC, net income and operating income are now read at the newest matched year, and diluted shares at the two newest. When the line has no value there:
 
 - **Capex, net income, diluted shares:** could not source, with the date (`annual capex unavailable from yfinance for 2025-12-31`). A NOT_APPLICABLE name keeps unknown capex (D2), so TFC and APO are not skipped. Data health counts these with its usual capex gap.
-- **SBC:** the existing assumed zero, flagged with the date. This can understate SBC for a name that reports it in other years, so the flag matters.
+- **SBC:** the assumed zero is only for a company that doesn't report SBC. One that reported it recently has a gap, and zero is known to be wrong there, so the name could not be sourced (`recently reported SBC missing from yfinance for 2025-12-31`).
+  - *Recently* means non-zero SBC in either of the two fiscal years before the matched year, or in any quarter Yahoo still shows. An older value alone doesn't count. On the TTM basis the matched year itself counts too, when it reports SBC but can't carry the name for another reason.
+  - The rule covers the matched fiscal year, and a quarter of the TTM window with no usable annual basis.
+  - Otherwise SBC stays zero, flagged. A NOT_APPLICABLE name is never skipped for this.
 - **Operating income:** unknown, with a dated note. ROIC is advisory.
 
-**A quarterly SBC gap moves a name to the annual basis (D18) only if the matched year reports SBC.** Otherwise the annual basis has the same assumed zero on older figures, so the name stays on TTM. The cache schema moves to v13.
+**A quarterly SBC gap moves a name to the annual basis (D18) only if the matched year reports SBC.** Otherwise the annual basis can't supply it either, so the name stays on TTM and the SBC rule above decides. The cache schema moves to v13.
+
+**Data health** lists the SBC skips as a fact with every ticker, and warns only from 5 names: the few known ones would otherwise raise the same warning every month.
 
 **Effect.** PASS and WATCHLIST do not change in either snapshot.
 
@@ -257,7 +262,9 @@ Capex, SBC, net income and operating income are now read at the newest matched y
 |---|---|---|---|
 | ABNB, COIN, FTV, LNT | REJECTED → could not source | same | no FY2025 capex |
 | FFIV | no change (TTM) | REJECTED → could not source | no FY2026 diluted shares; dilution was read from FY2025 against FY2024 |
-| FANG, RSG, MELI, CINF | annual → TTM, same status | same | no FY2025 SBC (CINF's only value is FY2021) |
+| FANG, RSG | REJECTED → could not source | same | SBC reported for FY2024, not since |
+| MELI | INSUFFICIENT_HISTORY → could not source | same | SBC reported for FY2023, not since |
+| CINF | annual → TTM, still NOT_APPLICABLE | same | its only SBC value is FY2021 |
 | CMI | no change | annual → TTM, still REJECTED | its only SBC value is FY2021 |
 
-**Rejected.** Using the newest year in which every line exists: it would screen COIN on FY2023. Filling the gap from SEC filings: out of scope for #90. Skipping a name for missing SBC: SBC absent from a statement is already a sanctioned, flagged zero.
+**Rejected.** Using the newest year in which every line exists: it would screen COIN on FY2023. Filling the gap from SEC filings: out of scope for #90. Zero SBC for every name that lacks it: a company with high SBC and one blank year would pass the SBC gate. Skipping every name that lacks it: a company that never reports SBC is the case the sanctioned zero is for. An older year's SBC as a stand-in or an estimate: that is the bug this issue fixes.

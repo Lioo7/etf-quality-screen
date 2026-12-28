@@ -85,6 +85,8 @@ _FY_MAX_LAG_DAYS = 300
 _Q_STEP_DAYS = (77, 119)
 _Q_SPAN_DAYS = {4: (250, 300), 8: (600, 660)}
 _Q_MATCH_DAYS = 10
+# "Reported SBC recently" (#90): two fiscal years back, each at most 380 days long.
+_SBC_RECENT_DAYS = 760
 
 #: Capex stays unknown (NaN) for a balance-sheet financial: the screen never reads it (#9).
 CAPEX_UNKNOWN_NOTE = "capex not reported by source - unknown (not needed: not screened)"
@@ -713,8 +715,8 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
             annual_reason = capex_gap or "quarterly capex not reported by source"
         elif sbc_q is None and _annual_usable(a_inc, a_cf):
             # Only when the matched fiscal years can carry the name and report SBC:
-            # otherwise keep TTM with the flagged assumed-zero SBC rather than turn a
-            # screenable name into a skip, or trade TTM for the same zero (#90).
+            # otherwise the name stays on TTM, where the SBC rule below decides between
+            # the flagged zero and a skip (#90).
             annual_reason = sbc_gap or "quarterly SBC not reported by source"
         if annual_reason:
             ttm_ok = False
@@ -791,12 +793,13 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     sector = info.get("sector") or "Unknown"
     industry = info.get("industry") or ""
     bal = q_bal if q_bal is not None else a_bal
+    assets = _bal_amount(bal, _TOTAL_ASSETS) if bal is not None else None
+    set_aside = applicability(sector, industry, assets, revenue_ttm)[0]
     if not capex_found:
         # Banks and insurers often publish no capex line. For a name the screen sets aside
         # as NOT_APPLICABLE (D2) the line is unknown, not a reason to skip it; every other
         # name still skips below. NaN is never 0: were it read, the name is NOT_EVALUABLE.
-        assets = _bal_amount(bal, _TOTAL_ASSETS) if bal is not None else None
-        if applicability(sector, industry, assets, revenue_ttm)[0]:
+        if set_aside:
             capex_raw, capex_found = float("nan"), True
             low_conf.append(CAPEX_UNKNOWN_NOTE)
     if not ocf_found or not capex_found:
@@ -813,6 +816,18 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
     sbc_raw, sbc_found = amount(_SBC)
     sbc_assumed_zero = not sbc_found
     sbc = sbc_raw if sbc_found else 0.0
+    if sbc_assumed_zero and not set_aside:
+        # Zero is for a company that doesn't report SBC. One that reported it recently has
+        # a gap, and an older figure is no stand-in: could not source (#90, D29).
+        if basis == "TTM":
+            fys = _labeled_row(_matched_years(a_inc, a_cf)[0], _REV)
+            anchor = max(fys) if fys else window[0]
+            gap_at = next(d for d in window if _window_line(cf, _SBC, [d], "SBC")[1])
+        else:
+            anchor = gap_at = fy_years[0]
+        if _sbc_reported_recently(q_cf, a_cf, anchor):
+            raise DataUnavailable(f"{ticker}: recently reported SBC missing from yfinance "
+                                  f"for {_day(gap_at)}")
     sbc_gap = (_window_line(cf, _SBC, window, "SBC") if basis == "TTM"
                else _year_line(cf, _SBC, fy_years[:1], "SBC"))[1]
     if sbc_assumed_zero and sbc_gap and " missing for " in sbc_gap:
@@ -1354,6 +1369,20 @@ def _sbc_row_absent(a_cf) -> bool:
     where ``_row`` drops NaNs). A row with some finite years is NOT absent.
     """
     return a_cf is not None and not _labeled_row(a_cf, _SBC)
+
+
+def _sbc_reported_recently(q_cf, a_cf, anchor) -> bool:
+    """True when Yahoo shows non-zero SBC in any quarter, or in a fiscal year no more than
+    two years before ``anchor``, the newest matched fiscal year (#90, D29).
+
+    Years at or after ``anchor`` count too: they matter on the TTM basis, when a year that
+    reports SBC can't carry the name for another reason.
+    """
+    if any(_labeled_row(q_cf, _SBC).values()):
+        return True
+    return any(v and isinstance(c, date) and isinstance(anchor, date)
+               and (anchor - c).days <= _SBC_RECENT_DAYS
+               for c, v in _labeled_row(a_cf, _SBC).items())
 
 
 def _fiscal_label(col) -> str:

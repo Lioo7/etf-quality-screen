@@ -241,14 +241,14 @@ def test_revenue_check_survives_the_cache_and_defaults_to_unknown():
 
 
 # --- review follow-ups ---------------------------------------------------------------
-def test_sbc_gap_keeps_ttm_when_the_matched_years_cannot_carry_the_name():
+def test_sbc_gap_does_not_go_annual_when_the_matched_years_cannot_carry_the_name():
     # No quarterly SBC row would move the name to annual (#58), but FY2024 has no cash
-    # flow: FY2025 / FY2023 is no growth pair, so TTM stays rather than become a skip.
+    # flow: FY2025 / FY2023 is no growth pair. TTM stays, and its SBC gap is the skip (#90).
     a_inc, a_cf = _annual3([500, 400, 350], [130, NAN, 100])
     q_inc, q_cf = _q()
-    c = _extract_yf("TST", q_inc=q_inc, a_inc=a_inc, a_cf=a_cf, info=USD,
+    with pytest.raises(DataUnavailable, match="recently reported SBC missing"):
+        _extract_yf("TST", q_inc=q_inc, a_inc=a_inc, a_cf=a_cf, info=USD,
                     q_cf=q_cf.drop(index="Stock Based Compensation"))
-    assert c.basis == "TTM" and c.sbc_assumed_zero
 
 
 def test_the_correction_note_names_dropped_periods():
