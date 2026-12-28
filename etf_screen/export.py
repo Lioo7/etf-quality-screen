@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import isnan
 from pathlib import Path
 
@@ -48,6 +48,7 @@ class Provenance:
     as_of: str
     run_date: str
     stale: bool = False  # constituents from a stale list (--allow-stale only)
+    health: list[str] = field(default_factory=list)  # data-health lines (#13)
 
 
 # Default directory for exports (git-ignored, regenerable point-in-time
@@ -226,6 +227,7 @@ def _prov_lines(prov: Provenance) -> list[str]:
         f"run date: {prov.run_date}",
         f"unlock columns: {UNLOCK_LABEL}; unlock_ps_pct / unlock_peg_pct = "
         f"% move from today's price",
+        *[f"data health: {ln}" for ln in prov.health],
     ]
 
 

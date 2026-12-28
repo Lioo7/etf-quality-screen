@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Data-health block on every run (#13).** Printed under the header and written to
+  the export header; informational only, no verdict, track or rank changes. Facts:
+  constituent source and age, skips grouped by cause, assumed-zero counts with the
+  PASS / WATCHLIST names that rely on them, basis mix with the causes of the annual
+  basis, growth basis (D22), SEC fill outcomes (D25), PEG distribution and
+  FX-converted consensus. Warnings cover timeouts, two or more names skipped for one
+  cause, a capex gap wider than the usual bank / insurer / REIT one, a failed or
+  switched-off SEC fill, one sector holding at least 70% of the INSUFFICIENT_HISTORY
+  names, and unusual assumed-zero, basis or PEG patterns. New module
+  `etf_screen/health.py`.
+
 - **Missing quarters filled from SEC filings (#74, D25).** When Yahoo's TTM window
   has a hole (D23), the quarter's filed 10-Q / 10-K value from SEC companyfacts fills
   it, instead of a fallback to an annual figure up to 9 months stale. Only filed values
