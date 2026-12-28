@@ -556,9 +556,10 @@ over:**
 - **SBC may be absent.** If the cash-flow statement is retrieved but has no SBC
   line, SBC is treated as 0, the name is flagged `sbc_assumed_zero`, and it is
   listed in a dedicated "SBC assumed 0" review section (utilities/staples like CEG
-  genuinely report ~0). Only when the cash-flow statement can't be retrieved at
-  all is the name skipped. Supply a verified figure via `overrides.json` to
-  resolve it.
+  genuinely report ~0). The zero applies only to a company that doesn't report
+  SBC: the name is "could not source" if it reported SBC recently and the value is
+  missing (D29), or if the cash-flow statement can't be retrieved at all. Supply a
+  verified figure via `overrides.json` to resolve it.
 - **Balance sheet, same discipline.** Cash, total assets, and total equity are
   required (their absence skips the name); goodwill and total debt are treated as
   0 when absent and flagged (`goodwill_assumed_zero` / `debt_assumed_zero`); a
