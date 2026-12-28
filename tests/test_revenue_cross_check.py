@@ -6,6 +6,8 @@
 3. An absent Operating Cash Flow row is Free Cash Flow minus (negative) capex.
 """
 
+import time
+
 import pandas as pd
 import pytest
 
@@ -222,7 +224,7 @@ def test_provider_repairs_before_the_sec_fill(monkeypatch):
         quarterly_income_stmt, income_stmt = q_inc, a_inc
         quarterly_cashflow, cashflow = q_cf, a_cf
         quarterly_balance_sheet = balance_sheet = bal
-        info = USD
+        info = {**USD, "regularMarketTime": time.time()}  # still trading (#91)
 
         def __init__(self, *_):
             pass

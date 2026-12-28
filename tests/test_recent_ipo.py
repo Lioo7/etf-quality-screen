@@ -3,10 +3,14 @@
 A name whose first trading date falls inside the seasoning window (default 12
 months) is set aside as RECENT_IPO — never in the shortlist, reported in its
 own section like INSUFFICIENT_HISTORY. An unknown IPO date is flagged and the
-name is screened normally: never guessed, never silently excluded.
+name is screened normally: never guessed, never silently excluded. A date the
+price history contradicts is unknown too (#91, D30).
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
+
+import pandas as pd
+import pytest
 
 from etf_screen.screen import ScreenStatus, _ipo_is_recent, _months_before, evaluate
 from test_screen import make
@@ -66,6 +70,70 @@ def test_yf_first_trade_date_handles_both_field_variants():
     assert _yf_first_trade_date({}) is None
     assert _yf_first_trade_date({"firstTradeDateMilliseconds": "junk"}) is None
     assert _yf_first_trade_date({"firstTradeDateEpochUtc": 0}) is None
+
+
+# --- the listing date against the price history (#91, D30) ----------------------
+def _listed(claim, first_bar, **info):
+    """The Company for a source listing date and the first bar of its price history
+    (None: the price request failed)."""
+    from etf_screen.providers import _extract_yf
+    from test_replay_diff import _frames, _info
+    ms = datetime.fromisoformat(f"{claim}T13:30:00").replace(
+        tzinfo=timezone.utc).timestamp() * 1000 if claim else None
+    closes = None
+    if first_bar:
+        days = pd.bdate_range(first_bar, "2026-12-28", tz="America/New_York")
+        closes = pd.Series([100.0] * len(days), index=days)
+    f = _frames()
+    return _extract_yf("TST", q_inc=f["q_inc"], a_inc=f["a_inc"], q_cf=f["q_cf"],
+                       a_cf=f["a_cf"], q_bal=f["q_bal"], closes=closes,
+                       info=_info(firstTradeDateMilliseconds=ms, **info))
+
+
+RUN = date(2026, 12, 28)
+
+
+def _date_notes(c):
+    return [n for n in c.low_confidence if "first trading date" in n]
+
+
+def test_a_live_company_with_a_wrong_recent_date_is_not_a_recent_ipo():
+    c = _listed("2026-07-17", "1991-06-26")
+    assert c.ipo_date is None  # unknown: the first bar is never used as the date
+    assert _date_notes(c) == [
+        "first trading date contradicted: source says 2026-07-17, price history starts "
+        "1991-06-26 - treated as unknown, IPO seasoning not checked"]
+    r = evaluate(c, today=RUN)
+    assert r.ipo_date_unknown and r.status is not ScreenStatus.RECENT_IPO
+
+
+@pytest.mark.parametrize("claim", ["2026-06-12",    # SPCX, an IPO
+                                   "2026-06-15"])   # HONA, a spin-off
+def test_true_recent_listings_stay_recent_ipo(claim):
+    for first_bar in (claim, None):  # a failed price request contradicts nothing
+        c = _listed(claim, first_bar)
+        assert c.ipo_date == claim and _date_notes(c) == []
+        assert evaluate(c, today=RUN).status is ScreenStatus.RECENT_IPO
+
+
+def test_a_seasoned_spin_off_is_screened_normally():
+    c = _listed("2025-02-13", "2025-02-13", lastSplitDate=1_795_132_800)  # SNDK
+    assert c.ipo_date == "2025-02-13" and _date_notes(c) == []
+    r = evaluate(c, today=RUN)
+    assert not r.recent_ipo and not r.ipo_date_unknown
+
+
+@pytest.mark.parametrize("first_bar, kept", [
+    ("2026-06-05", True), ("2026-06-04", False),    # 10 and 11 days before the date
+    ("2026-06-25", True), ("2026-06-26", False)])   # 10 and 11 days after it
+def test_listing_date_tolerance_is_ten_days_either_way(first_bar, kept):
+    assert _listed("2026-06-15", first_bar).ipo_date == ("2026-06-15" if kept else None)
+
+
+def test_a_missing_listing_date_keeps_the_plain_note():
+    c = _listed(None, "1991-06-26")
+    assert c.ipo_date is None
+    assert _date_notes(c) == ["first trading date unknown - IPO seasoning not checked"]
 
 
 # --- integration with evaluate() ----------------------------------------------

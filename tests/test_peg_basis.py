@@ -8,6 +8,7 @@ positive EPS values is a FAILED PEG: a profitable name is REJECTED, never
 NEEDS_DATA and never WATCHLIST.
 """
 
+import time
 from dataclasses import asdict
 
 import pandas as pd
@@ -172,7 +173,7 @@ class _FakeTicker:
              "Goodwill": [0] * 5}, 5)
         self.income_stmt = _a_inc()
         self.cashflow = self.balance_sheet = None
-        self.info = dict(_INFO)
+        self.info = {**_INFO, "regularMarketTime": time.time()}  # still trading (#91)
 
     def history(self, **kw):
         raise RuntimeError("no prices in this test")
