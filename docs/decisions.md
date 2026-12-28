@@ -14,6 +14,22 @@ Growth uses one earnings basis and horizon on both sides of the PEG ratio (expec
 ## D2 — Balance-sheet financials are NOT_APPLICABLE (2026-11-19)
 Banks, insurers, brokers, asset managers and consumer lenders get `NOT_APPLICABLE`. Asset-light payment networks (V, MA) stay evaluable. Reason: for a balance-sheet business, operating cash flow includes loan and deposit flows, so FCF margin and Rule of 40 are not meaningful. A separate bank methodology is not planned; revisit only if one of these names is wanted for the satellite sleeve.
 
+**Rule and implementation (#9, 2026-12-28).** `screen.applicability()` decides from the sector and industry labels right after the pre-revenue firewall, before any metric math. `NOT_APPLICABLE` wins over every status except `PRE_REVENUE` and is never ranked.
+- **Not applicable:** Banks, Capital Markets, Asset Management, Mortgage Finance and every Insurance industry except brokers. "Brokers" above means securities brokers (Yahoo: Capital Markets).
+- **Screened:** Financial Data & Stock Exchanges, Insurance Brokers, Shell Companies. Insurance brokers earn fees.
+- **Credit Services** holds both lenders and payment networks, so total assets / revenue decides there: ≥ 3.0 is not applicable (COF 10.7, SYF 8.1, AXP 4.0), below is screened (PYPL 2.4, V 2.1, MA 1.6). The cutoff sits in the 2.4–4.0 gap of those six names.
+- No per-ticker exceptions.
+
+**Why not the ratio alone.** It fails both ways: PGR (1.4) and ALL (1.8) sit below V, CME (27.6) sits with the banks, and REITs and utilities score 5–16.
+
+**Why exchanges stay.** CME's clearing balances inflate its assets, not its cash flow: annual operating cash flow was 1.05–1.14x net income in 2022–2025. Compare IBKR 7.6–16.1x, COF 1.9–11.3x and Citigroup −8.0 to 1.7x. COIN is the noisy exchange (0.6–7.1x, with a loss in 2022) and stays in without an exception. The informational note on these names mentions cash flow as well as leverage.
+
+**A missing label is visible.** A lender that loses its label would silently return to PASS. When the sector, the industry or the ratio is missing, or a Financial Services industry is in neither list, the name is screened as before and carries `applicability not checked: <cause>`; the data-health block warns when it is PASS or WATCHLIST.
+
+**Missing capex.** 13 covered names (JPM, BAC, AIG, …) have no capex line at Yahoo and used to be skipped. Capex is now unknown (NaN) for a covered name, never 0 and never read. The 8 REITs and VEEV with the same gap are still skipped. That gap is now 1.7% of names, so its health warning moves from 10% to 4%.
+
+**Effect (2026-11-23 QQQ + SPY snapshot, 518 names).** 52 names become `NOT_APPLICABLE`: AMP and COF from PASS, BX and IBKR from WATCHLIST, APO from INSUFFICIENT_HISTORY, 34 rejected, 13 skipped. PASS 15 → 13, WATCHLIST 13 → 11, skipped 22 → 9; no other name changes.
+
 ## D3 — Cyclicality is an informational flag (2026-11-19)
 Add an informational `CYCLICAL` flag only. Changing the trend-mode rule (e.g. median instead of mean) is deferred until the PEG fix lands and 2–3 runs show whether it is needed. Reason: a median rule would also drop young accelerating names (RDDT) that are not cyclical.
 

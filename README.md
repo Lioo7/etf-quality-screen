@@ -63,6 +63,28 @@ revenue (`revenue_ttm ≤ 0`) is short-circuited to `PRE_REVENUE` — no growth,
 margin, no divide-by-zero. (A name with revenue now but a zero *prior* year is a
 separate "not evaluable" case.)
 
+**Balance-sheet financials.** Banks, insurers, securities brokers, asset managers and
+consumer lenders are set aside as `NOT_APPLICABLE` before any metric math, in their own
+report section. It is not a rejection: loan, deposit, float and client flows run through
+their operating cash flow, so FCF margin and the Rule of 40 mean nothing (in Nov 2026
+Capital One "passed" with a 40.7% adjusted FCF margin). The status wins over every other
+one except `PRE_REVENUE`, and is never ranked. The rule
+([D2](docs/decisions.md)) reads Yahoo's sector and industry:
+
+| Yahoo industry (`Financial Services`) | Treatment | Examples |
+| --- | --- | --- |
+| Banks, Capital Markets, Asset Management, Insurance (all but brokers), Mortgage Finance | `NOT_APPLICABLE` | JPM, GS, AMP, PGR |
+| Credit Services, total assets ≥ 3.0× revenue | `NOT_APPLICABLE` | COF, SYF, AXP |
+| Credit Services, total assets < 3.0× revenue | screened | V, MA, PYPL |
+| Financial Data & Stock Exchanges, Insurance Brokers, Shell Companies | screened | CME, SPGI, AON |
+
+Many banks publish no capex line. For a covered name capex is then *unknown* (never 0,
+and never read) instead of a "could not source" skip. When the sector, the industry or
+the Credit Services ratio is missing, or the industry is in neither list, the name is
+screened normally and marked `applicability not checked: <cause>`; the data-health block
+warns if such a name is on the shortlist or the watchlist. A separate bank methodology is
+not planned.
+
 **Balance-sheet gates (current snapshot).** A name that clears the snapshot is
 then checked against its latest balance sheet — these can only *reject*, never
 rescue:
@@ -283,26 +305,25 @@ metrics and adds a **Sector** column to the table and export.
 > Sector context is **informational only**. It never changes a pass/fail
 > verdict, track routing, or which names survive — the four filters and two
 > tracks remain the sole gates. A regression test proves verdicts are identical
-> with and without it.
+> with and without it. (The sector and industry *labels* do decide one thing, before
+> any gate: whether a balance-sheet financial is screened at all.)
 
-**Financial Services caveat (informational).** Banks, payment networks, exchanges,
-and similar balance-sheet businesses (Yahoo sector `Financial Services`) carry an
-annotation: *"balance-sheet business — leverage/FCF/GM metrics unreliable;
-analyze via sector-appropriate measures."* Net-debt/FCF, OCF, and gross margin
-are structurally noisy for them; the flag surfaces in the console and export and
-**never** changes a verdict. Survivors like COF/AMP and watchlist names like
-MA/V/CME still screen under the fixed gates — the asterisk is a reading note,
-not a loophole.
+**Financial Services caveat (informational).** Payment networks, exchanges, data firms
+and insurance brokers are screened, with an annotation: *"Financial Services name
+screened as fee-based (D2); client or clearing balances can distort cash flow and
+leverage."* It surfaces in the console and export and **never** changes a verdict.
+Balance-sheet financials such as COF and AMP are not screened at all: see
+[Balance-sheet financials](#methodology).
 
 ### Data health (informational)
 
 Every run prints a **Data health** block under the header and writes the same lines to
 the export header. Facts are always listed: the age of the constituent list, skipped
 names grouped by cause, values assumed to be 0 (with any PASS or WATCHLIST name that
-relies on one), how many names are on TTM or annual figures and why, where the growth
+relies on one), names whose applicability could not be checked, how many names are on TTM or annual figures and why, where the growth
 figure came from, and what the SEC fill did. A `WARNING` marks a pattern that suggests
 a sourcing problem rather than a company problem, such as two names skipped for the same
-unusual cause, or one sector holding most of the INSUFFICIENT_HISTORY names. A warning
+unusual cause, a shortlisted name with no industry label, or one sector holding most of the INSUFFICIENT_HISTORY names. A warning
 means "look here": it never changes a verdict, a track or the ranking.
 
 ### Exporting
@@ -726,7 +747,8 @@ pytest -q          # ~190 tests (4 live-network, skipped unless RUN_LIVE_TESTS=1
                    # RECENT_IPO seasoning classification, the entry-timing
                    # annotations, WATCHLIST mode (incl. unlock-price math),
                    # the curated ticker-list loader, NEEDS_DATA, and the
-                   # informational honesty flags (OTC ADR + Financial Services)
+                   # informational honesty flags (OTC ADR + Financial Services),
+                   # and NOT_APPLICABLE for balance-sheet financials
 flake8 etf_screen tests scripts
 ```
 

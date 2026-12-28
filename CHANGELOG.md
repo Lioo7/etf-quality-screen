@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **`NOT_APPLICABLE` for balance-sheet financials (#9, D2).** Banks, insurers, securities
+  brokers, asset managers and lenders are set aside before any metric math, in their own
+  report section and with the reason in the export, instead of passing or failing on
+  cash-flow metrics that mean nothing for them. The rule is a Yahoo industry list, plus
+  total assets / revenue ≥ 3.0 inside Credit Services (COF, SYF, AXP out; V, MA, PYPL
+  in). Exchanges, data firms and insurance brokers are still screened, with a reworded
+  `financial_sector_note`. A name whose label or ratio is missing is screened and marked
+  `applicability not checked: <cause>`, with a data-health warning when it is PASS or
+  WATCHLIST. Covered names without a capex line (JPM, BAC, AIG, …) are no longer "could
+  not source"; the capex-gap warning threshold drops from 10% to 4%. On the 2026-11-23
+  QQQ + SPY snapshot 52 names change status, including AMP and COF (were PASS) and BX
+  and IBKR (were WATCHLIST).
+
 - **Data-health block on every run (#13).** Printed under the header and written to
   the export header; informational only, no verdict, track or rank changes. Facts:
   constituent source and age, skips grouped by cause, assumed-zero counts with the

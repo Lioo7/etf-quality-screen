@@ -41,14 +41,15 @@ Flow: `cli.run()` → `constituents.resolve()` / `--tickers` → `provider.fetch
 ## Critical invariants
 
 - **Track B / PEG guard.** Track B only when PEG is genuinely N/A (GAAP-unprofitable, no forward P/E). A profitable name failing PEG is rejected, never Track B. The `PriceyButProfitable` test enforces this; never weaken it.
-- **Never fabricate data.** Missing values → skip and report ("could not source"). Sanctioned exceptions are line items absent from a retrieved statement: SBC, goodwill, total debt → 0, flagged. Cash, total assets, total equity are never assumed.
+- **Never fabricate data.** Missing values → skip and report ("could not source"). Sanctioned exceptions are line items absent from a retrieved statement: SBC, goodwill, total debt → 0, flagged. A missing capex line is NaN (unknown, never 0) for a NOT_APPLICABLE name, and a skip for any other. Cash, total assets, total equity are never assumed.
 - **One growth figure (D22).** The Rule of 40 and the P/S guardrail share `screen._snapshot_growth()`: a true TTM pair (8 quarters, FMP, annual basis, or an FY ending at the newest quarter), else the mean of latest-FY growth and the latest-quarter YoY (flagged), else the annual basis. The quarter YoY alone never decides growth.
 - **Pre-revenue firewall runs first** (`revenue_ttm <= 0` → `PRE_REVENUE`, before any math).
+- **Balance-sheet financials are NOT_APPLICABLE (D2)**, decided right after the firewall by `screen.applicability()` (industry list, plus total assets / revenue ≥ 3.0 inside Credit Services only; no per-ticker exceptions). It beats every status except PRE_REVENUE and is never ranked. An unknown label or ratio is never guessed: the name is screened with the note `applicability not checked: <cause>`.
 - **Status precedence is fixed.** Balance-sheet failure (REJECTED) beats the history gate; then INSUFFICIENT_HISTORY, consistency FAIL, else PASS. A snapshot failer's gates are moot.
 - **WATCHLIST and NEEDS_DATA are not loopholes.** WATCHLIST only when every quality gate passes and valuation is the sole blocker; NEEDS_DATA only when PEG is untestable (consensus EPS missing, ≤ 0 or in another currency, or consensus FY0 carries one-off items ≥ 10% of FY0, D19), P/S passes and no gate fails (no unlock price). Consensus EPS growth ≤ 0 is a failed PEG: REJECTED, never NEEDS_DATA or WATCHLIST, unless the D19 one-off check makes PEG untestable. Neither enters `rank()`.
-- **RECENT_IPO is the unconditional final override** (the firewall still wins). Unknown `ipo_date` is never guessed.
+- **RECENT_IPO is the unconditional final override** (the firewall and NOT_APPLICABLE still win). Unknown `ipo_date` is never guessed.
 - **Strict vs trend is Track A only**; Track B never changes with the mode. `evaluate()` defaults to `strict`, the CLI to `trend`. `tests/test_consistency.py` pins `strict` on strict cases; keep the pins.
-- **Advisory layers never gate** (sector context, ROIC history, margin profile, entry timing/HOT, EQ capex note, OTC flag, financial note, street basis, quarter YoY / growth-deceleration note): they must never change `passed`, `track` or rank. `tests/test_sector.py` proves it; never weaken it.
+- **Advisory layers never gate** (sector context, ROIC history, margin profile, entry timing/HOT, EQ capex note, OTC flag, financial note, street basis, quarter YoY / growth-deceleration note): they must never change `passed`, `track` or rank. `tests/test_sector.py` proves it; never weaken it. Sector and industry labels decide only NOT_APPLICABLE.
 - A short or empty shortlist is expected: **do not loosen thresholds to populate the table.**
 
 ## Conventions

@@ -16,7 +16,11 @@ Verdict pipeline (``evaluate``), in order:
 
 0. Pre-revenue firewall: ``revenue_ttm <= 0`` returns ``PRE_REVENUE`` before any metric
    math. Current revenue > 0 with a zero *prior* year stays a ``NOT_EVALUABLE``
-   divide-by-zero case.
+   divide-by-zero case. Then applicability (D2, #9): a balance-sheet financial (bank,
+   insurer, securities broker, asset manager, lender; see ``applicability``) returns
+   ``NOT_APPLICABLE``, also before any metric math, so it wins over every later status.
+   A name whose labels or ratio can't decide it is screened and says so
+   (``Result.applicability_note``).
 1. The four snapshot filters (Rule of 40, PEG <= 2, P/S guardrail, SBC <= 15%) and
    two-track routing: the authoritative, fixed core. The Rule of 40 and P/S share one
    revenue-growth figure from ``_snapshot_growth`` (true TTM, else the FY + quarter
@@ -47,10 +51,11 @@ Verdict pipeline (``evaluate``), in order:
    ``ipo_date_unknown``.
 
 ``ScreenStatus`` (PASS / REJECTED / PRE_REVENUE / INSUFFICIENT_HISTORY / NOT_EVALUABLE /
-RECENT_IPO / WATCHLIST / NEEDS_DATA) is the single verdict source; ``Result.passed``,
-``evaluable``, ``insufficient_history``, ``recent_ipo``, ``watchlist`` and ``needs_data``
-are read-only properties derived from it. Add an outcome by extending the enum and its
-properties, not a parallel boolean. WATCHLIST and NEEDS_DATA never enter ``rank()``.
+RECENT_IPO / WATCHLIST / NEEDS_DATA / NOT_APPLICABLE) is the single verdict source;
+``Result.passed``, ``evaluable``, ``insufficient_history``, ``recent_ipo``, ``watchlist``,
+``needs_data`` and ``not_applicable`` are read-only properties derived from it. Add an
+outcome by extending the enum and its properties, not a parallel boolean. WATCHLIST,
+NEEDS_DATA and NOT_APPLICABLE never enter ``rank()``.
 
 Consistency modes (Track A only; Track B never changes): ``strict`` = Rule of 40 >= 40 in
 every windowed year; ``trend`` = latest >= 40 + mean >= 30 + no lumpy sub-floor collapse
@@ -62,7 +67,8 @@ sector context (``sector_medians()``, ``annotate_sector_context()``), ROIC histo
 ``pricing_power`` / ``gm_not_applicable``), entry timing (``_entry_timing()`` ->
 ``pct_off_ath``, ``three_month_return``, ``HOT``), the EQ capex-intensity note
 (``eq_capex_intensity``), the OTC ADR flag (``otc_adr_data_suspect``) and the Financial
-Services asterisk (``financial_sector_note``) and the street-EPS basis
+Services asterisk (``financial_sector_note``), the "applicability not checked" note
+(``applicability_note``) and the street-EPS basis
 (``Company.street_basis``, D19). Per-year ``AnnualPeriod`` fields that are
 missing skip that year for that metric only; they never truncate the consistency run,
 which keys solely on revenue/OCF/capex/SBC.
@@ -103,6 +109,25 @@ NON_US_CAUSE = "non-US issuer"
 FMP_CAUSE = "not supported by FMP"
 ONE_OFF_STRUCTURAL = {MIXED_BASIS_CAUSE: "mixed basis", NON_US_CAUSE: "non-US",
                       FMP_CAUSE: "FMP"}
+
+# --- applicability (#9, D2): balance-sheet financials are not screened -------
+# Loan, deposit, float and client flows run through a lender's or broker's operating
+# cash flow, so FCF margin and the Rule of 40 mean nothing. Yahoo industries, matched
+# by ``_industry_key`` (which also folds FMP's spellings); never per-ticker exceptions.
+BALANCE_SHEET_INDUSTRIES = frozenset({
+    "banks - diversified", "banks - regional", "capital markets", "asset management",
+    "mortgage finance", "insurance - diversified", "insurance - life",
+    "insurance - property & casualty", "insurance - reinsurance", "insurance - specialty",
+})
+FEE_BASED_INDUSTRIES = frozenset({
+    "financial data & stock exchanges", "data & stock exchanges",  # Yahoo, FMP
+    "insurance brokers", "insurance - brokers",                    # Yahoo, FMP
+    "shell companies",
+})
+# The one industry holding both lenders (COF 10.7, SYF 8.1, AXP 4.0) and payment
+# networks (PYPL 2.4, V 2.1, MA 1.6): total assets / revenue decides, there only.
+CREDIT_SERVICES_INDUSTRY = "credit services"
+LENDER_ASSETS_TO_REVENUE_MIN = 3.0
 
 # --- trend-mode consistency (Track A only; strict mode is the all-years rule) ---
 TREND_FLOOR = 25.0      # a windowed Rule-of-40 below this is "sub-floor"
@@ -148,12 +173,15 @@ _SECTOR_METRICS = ("rule40", "p_s", "peg", "growth", "adj_margin", "sbc_pct")
 # 5-letter OTC ADR convention: unsponsored F-shares / sponsored Y-ADRs. Yahoo
 # routinely publishes broken market caps and thin statements for these lines.
 _OTC_ADR_SUFFIXES = frozenset({"Y", "F"})
-# Balance-sheet businesses: net-debt/FCF, OCF, and GM are structurally unreliable.
+# Financial Services names that ARE screened (V, CME, AON): fee-based, with a caveat.
 FINANCIAL_SERVICES_SECTOR = "Financial Services"
 FINANCIAL_SECTOR_NOTE = (
-    "balance-sheet business — leverage/FCF/GM metrics unreliable; "
-    "analyze via sector-appropriate measures"
+    "Financial Services name screened as fee-based (D2); client or clearing "
+    "balances can distort cash flow and leverage"
 )
+APPLICABILITY_NOT_CHECKED = "applicability not checked: {}"
+NOT_APPLICABLE_REASON = (
+    "balance-sheet financial ({}): FCF margin and Rule of 40 are not meaningful (D2)")
 #: Informational note (#53): consensus EPS falls while consensus revenue grows.
 EPS_DECLINE_NOTE = (
     "EPS decline despite revenue growth: check FY0 for one-offs or margin pressure")
@@ -219,6 +247,42 @@ def pct(part: float, whole: float) -> float:
     return (part / whole) * 100 if whole else nan
 
 
+def _industry_key(industry: str | None) -> str:
+    """``industry`` for matching: case, dash style and FMP's "Financial - " prefix folded."""
+    key = " ".join((industry or "").replace("—", " - ").replace("–", " - ").split())
+    return key.casefold().removeprefix("financial - ")
+
+
+def applicability(sector: str | None, industry: str | None, total_assets: float | None,
+                  revenue: float | None) -> tuple[str | None, str | None]:
+    """``(not_applicable_reason, not_checked_cause)``: at most one is set (#9, D2).
+
+    A reason means a balance-sheet financial: cash-flow metrics don't apply. A cause
+    means the labels or the ratio can't decide; the name is screened, never guessed, and
+    the cause is shown, so a lender that loses its label is not a silent PASS.
+    """
+    missing = [label for label, v in (("sector", sector), ("industry", industry))
+               if not v or v == "Unknown"]
+    if missing:
+        return None, f"{' and '.join(missing)} not reported by source"
+    if sector != FINANCIAL_SERVICES_SECTOR:
+        return None, None
+    key = _industry_key(industry)
+    if key in FEE_BASED_INDUSTRIES:
+        return None, None
+    if key in BALANCE_SHEET_INDUSTRIES:
+        return NOT_APPLICABLE_REASON.format(industry), None
+    if key != CREDIT_SERVICES_INDUSTRY:
+        return None, f"unlisted Financial Services industry '{industry}'"
+    if not (total_assets and revenue and total_assets > 0 and revenue > 0):  # NaN too
+        return None, f"no total assets / revenue ratio for {industry}"
+    ratio = total_assets / revenue
+    if ratio < LENDER_ASSETS_TO_REVENUE_MIN:
+        return None, None
+    return NOT_APPLICABLE_REASON.format(
+        f"{industry}, total assets {ratio:.1f}x revenue"), None
+
+
 class ScreenStatus(Enum):
     """The consolidated verdict for one screened company.
 
@@ -235,6 +299,7 @@ class ScreenStatus(Enum):
     RECENT_IPO = auto()            # listed within the seasoning window — never in the shortlist
     WATCHLIST = auto()             # every quality gate passed; ONLY valuation blocked the pass
     NEEDS_DATA = auto()            # every testable gate passed; PEG was UNTESTABLE (no estimates)
+    NOT_APPLICABLE = auto()        # balance-sheet financial — metric math never ran (D2)
 
 
 @dataclass
@@ -487,8 +552,10 @@ class Result:
 
     @property
     def evaluable(self) -> bool:
-        """False only when metric math never ran (pre-revenue / divide-by-zero)."""
-        return self.status not in (ScreenStatus.PRE_REVENUE, ScreenStatus.NOT_EVALUABLE)
+        """False only when metric math never ran (pre-revenue / balance-sheet
+        financial / divide-by-zero)."""
+        return self.status not in (ScreenStatus.PRE_REVENUE, ScreenStatus.NOT_APPLICABLE,
+                                   ScreenStatus.NOT_EVALUABLE)
 
     @property
     def insufficient_history(self) -> bool:
@@ -514,6 +581,21 @@ class Result:
         return self.status is ScreenStatus.NEEDS_DATA
 
     @property
+    def not_applicable(self) -> bool:
+        """A balance-sheet financial (D2): the cash-flow screen says nothing about it."""
+        return self.status is ScreenStatus.NOT_APPLICABLE
+
+    @property
+    def applicability_note(self) -> str | None:
+        """Informational (#9): why the balance-sheet-financial rule could not decide this
+        screened name. None when it decided, or when the pre-revenue firewall fired first."""
+        if self.status is ScreenStatus.PRE_REVENUE:
+            return None
+        c = self.company
+        cause = applicability(c.sector, c.industry, c.total_assets, c.revenue_ttm)[1]
+        return APPLICABILITY_NOT_CHECKED.format(cause) if cause else None
+
+    @property
     def otc_adr_data_suspect(self) -> bool:
         """Informational: 5-letter OTC ADR (ends in Y/F) — Yahoo caps/statements
         often broken. Never a gate."""
@@ -521,8 +603,10 @@ class Result:
 
     @property
     def financial_sector_note(self) -> str | None:
-        """Informational caveat for Financial Services names; never a gate."""
-        if (self.company.sector or "") == FINANCIAL_SERVICES_SECTOR:
+        """Informational caveat for a Financial Services name that was screened because
+        its industry is fee-based; never a gate."""
+        if (self.company.sector == FINANCIAL_SERVICES_SECTOR and self.evaluable
+                and self.applicability_note is None):
             return FINANCIAL_SECTOR_NOTE
         return None
 
@@ -593,6 +677,8 @@ class Result:
         if cause in ONE_OFF_STRUCTURAL:
             drop.add(ONE_OFF_UNAVAILABLE.format(cause))
         notes = [n for n in self.company.low_confidence if n not in drop]
+        if self.applicability_note:
+            notes.append(self.applicability_note)
         q = self.growth_quarter_yoy
         if q is not None and not isnan(self.growth) and \
                 self.growth - q > GROWTH_DECEL_NOTE_PTS:
@@ -690,7 +776,8 @@ def evaluate(c: Company, consistency_years: int = 0,
     """Apply the screen to one company and return a fully populated Result.
 
     Order of operations: a **pre-revenue firewall** fires first (no metric math
-    on a name with no revenue); then the snapshot four-filter / two-track routing
+    on a name with no revenue), then ``applicability`` sets balance-sheet financials
+    aside as ``NOT_APPLICABLE`` (D2); then the snapshot four-filter / two-track routing
     (UNCHANGED); then — only for a snapshot qualifier — the current-snapshot
     balance-sheet gates and the multi-year consistency gate. A snapshot failer
     whose only blockers were valuation (WATCHLIST) or an untestable PEG
@@ -710,7 +797,14 @@ def evaluate(c: Company, consistency_years: int = 0,
     """
     # 1. Pre-revenue firewall — the FIRST check, before any metric math.
     if c.revenue_ttm <= 0:
-        return _pre_revenue_result(c)
+        return _unscreened_result(c, ScreenStatus.PRE_REVENUE,
+                                  "pre-revenue (revenue_ttm <= 0)")
+
+    # 1b. Balance-sheet financials (D2): no metric math either, so no later status
+    # (RECENT_IPO included) can replace it, and an unknown (NaN) capex is never read.
+    not_applicable, _ = applicability(c.sector, c.industry, c.total_assets, c.revenue_ttm)
+    if not_applicable:
+        return _unscreened_result(c, ScreenStatus.NOT_APPLICABLE, not_applicable)
 
     # 2. Snapshot metrics + balance-sheet derived metrics. Growth is the true TTM
     # pair when one exists, else the FY + quarter estimate (D22); neither -> NaN
@@ -1182,8 +1276,9 @@ def _ipo_is_recent(ipo_date: str | None, months: int, today: date) -> bool:
     return listed > _months_before(today, months)
 
 
-def _pre_revenue_result(c: Company) -> Result:
-    """A Result for a pre-revenue name — metric math never ran, every gate moot."""
+def _unscreened_result(c: Company, status: ScreenStatus, reason: str) -> Result:
+    """A Result for a pre-revenue or not-applicable name: metric math never ran, every
+    gate moot."""
     return Result(
         company=c,
         growth=nan, fcf=nan, adj_fcf=nan, adj_margin=nan, rule40=nan,
@@ -1198,8 +1293,8 @@ def _pre_revenue_result(c: Company) -> Result:
         eq_capex_intensity=None,
         pct_off_ath=None, three_month_return=None, hot=False,
         unlock_ps_price=None, unlock_peg_price=None, unlock_basis=None,
-        status=ScreenStatus.PRE_REVENUE, track_a=False, track_b=False,
-        track="—", reasons=["pre-revenue (revenue_ttm <= 0)"], consistency=None,
+        status=status, track_a=False, track_b=False,
+        track="—", reasons=[reason], consistency=None,
     )
 
 

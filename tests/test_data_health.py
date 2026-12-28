@@ -21,6 +21,7 @@ def _co(ticker, sector="Technology", fwd_pe=28, growth=22, **kw):
     c = make(ticker, 30000, 24000, 12000, 1500, 1500, 1000, 1010, 270000, fwd_pe,
              growth, net_income=6000)
     c.sector = sector
+    c.industry = "Some Industry"
     c.basis = kw.pop("basis", "TTM")
     for k, v in kw.items():
         setattr(c, k, v)
@@ -183,7 +184,7 @@ def _skip(ticker, drop_inc=None, drop_cf=None, **kw):
 
 
 def _capex_skips(k):
-    return [_skip(f"BANK{i}", drop_cf="Capital Expenditure") for i in range(k)]
+    return [_skip(f"REIT{i}", drop_cf="Capital Expenditure") for i in range(k)]
 
 
 def _ok(k):
@@ -201,16 +202,18 @@ def test_same_sourcing_cause_warns_with_every_ticker():
 
 
 def test_usual_capex_gap_is_a_fact_not_a_warning():
-    h = _health(_ok(496), _capex_skips(22))
+    # 8 REITs and VEEV on the 2026-11-23 snapshot, once financials left the count (#9).
+    h = _health(_ok(509), _capex_skips(9))
     assert _fact(h, "could not source, ") == (
-        "could not source, annual capex unavailable from yfinance: 22 "
-        "(BANK0, BANK1, BANK2, BANK3, BANK4, +17 more)")
+        "could not source, annual capex unavailable from yfinance: 9 "
+        "(REIT0, REIT1, REIT2, REIT3, REIT4, +4 more)")
     assert h.warnings == []
 
 
 @pytest.mark.parametrize("ok, capex, warns", [
-    (45, 5, True),    # 5 of 50 attempted: exactly 10% and 5 names
-    (46, 5, False),   # 5 of 51: under 10%
+    (496, 22, True),  # the pre-#9 level: financials are being skipped again
+    (120, 5, True),   # 5 of 125 attempted: exactly 4% and 5 names
+    (121, 5, False),  # 5 of 126: under 4%
     (4, 4, False),    # 50%, but only 4 names
 ])
 def test_capex_gap_warns_only_when_unusually_wide(ok, capex, warns):
@@ -264,7 +267,7 @@ def test_real_provider_deadline_counts_as_a_timeout_and_warns_once():
     finally:
         release.set()
     assert _fact(_health(_ok(1), [one]), "evaluated: ") == (
-        "evaluated: 1; could not source: 1; timeouts: 1")
+        "evaluated: 1; not applicable: 0; could not source: 1; timeouts: 1")
     h = _health(_ok(1), [one, two])
     assert h.warnings == ["2 fetch timeout(s): a re-run may recover them"]
 
@@ -374,3 +377,46 @@ def test_health_is_computed_once_per_run(monkeypatch, tmp_path, capsys):
     printed, exported = capsys.readouterr().out, out.read_text()
     line = "could not source, no mock data: 1 (NOPE)"
     assert f"  {line}" in printed and f"# data health: {line}" in exported
+
+
+# --- NOT_APPLICABLE financials and unchecked applicability (#9) -----------------------
+def _fin(ticker, industry, **kw):
+    kw.setdefault("total_assets", 10.7 * 30000)
+    return evaluate(_co(ticker, sector="Financial Services", industry=industry, **kw))
+
+
+def test_not_applicable_names_are_counted_apart_from_the_screened_ones():
+    banks = [_fin(f"B{i}", "Banks - Regional", basis="annual", sbc_assumed_zero=True,
+                  goodwill_assumed_zero=True, debt_assumed_zero=True,
+                  low_confidence=["SEC fill failed: x"]) for i in range(20)]
+    h = _health(_ok(10) + banks)
+    assert "evaluated: 10; not applicable: 20; " in _fact(h, "evaluated: ")
+    assert _fact(h, "SBC assumed 0") == "SBC assumed 0: 0"
+    assert _fact(h, "basis: ") == "basis: TTM 10"
+    assert _fact(h, "growth basis: ") == "growth basis: TTM 10"
+    assert h.warnings == []
+
+
+def test_capex_gap_share_counts_not_applicable_names_as_attempted():
+    banks = [_fin(f"B{i}", "Banks - Regional") for i in range(26)]
+    h = _health(_ok(100) + banks, _capex_skips(5))  # 5 of 131, not 5 of 105
+    assert h.warnings == []
+
+
+def test_a_lender_that_lost_its_label_warns():
+    cof, v = _fin("COF", ""), _fin("V", "Credit Services", total_assets=2.1 * 30000)
+    assert cof.passed and v.passed
+    h = _health([cof, v])
+    assert _fact(h, "applicability not checked") == (
+        "applicability not checked: 1 (PASS/WATCHLIST: COF)")
+    assert len(h.warnings) == 1 and "COF" in h.warnings[0] and "V" not in h.warnings[0]
+
+
+def test_unchecked_watchlist_name_warns_and_a_rejected_one_does_not():
+    watch = _fin("AWATCH", "", fwd_pe=60)
+    rej = _fin("REJ", "", goodwill=300000)
+    assert watch.watchlist and rej.status is ScreenStatus.REJECTED
+    assert "AWATCH" in _text(_health([watch, rej]))
+    h = _health([rej])
+    assert _fact(h, "applicability not checked") == "applicability not checked: 1"
+    assert h.warnings == []

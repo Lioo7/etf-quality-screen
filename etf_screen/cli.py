@@ -234,18 +234,21 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
     membership = membership or {}
     parts = sorted({u for tags in membership.values() for u in tags})
     multi = len(parts) > 1
-    # PRE_REVENUE, INSUFFICIENT_HISTORY, and RECENT_IPO names each get their own
+    # PRE_REVENUE, NOT_APPLICABLE, INSUFFICIENT_HISTORY and RECENT_IPO names each get their own
     # section; keep them out of the ordinary rejection list (a failed-gate name
     # stays a normal reject).
     pre_revenue = [r for r in results if r.status is ScreenStatus.PRE_REVENUE]
+    not_applicable = [r for r in results if r.not_applicable]
     insufficient = [r for r in results if r.insufficient_history]
     recent_ipos = [r for r in results if r.recent_ipo]
     watchlist = [r for r in results if r.watchlist]
     needs_data = [r for r in results if r.needs_data]
     rejected = [r for r in results if r.status is ScreenStatus.REJECTED
                 or r.status is ScreenStatus.NOT_EVALUABLE]
-    sbc_assumed = [r for r in results if r.sbc_assumed_zero]
-    bs_assumed = [r for r in results
+    # Assumed-zero lines matter only where a gate read them.
+    screened = [r for r in results if not r.not_applicable]
+    sbc_assumed = [r for r in screened if r.sbc_assumed_zero]
+    bs_assumed = [r for r in screened
                   if r.company.goodwill_assumed_zero or r.company.debt_assumed_zero]
     gated_out = sum(1 for r in rejected
                     if any("consistency gate" in reason for reason in r.reasons))
@@ -277,7 +280,10 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
     # --- Phase-1 elimination counts ---
     print("\nPhase-1 elimination counts")
     print(f"  screened        : {len(tickers)}")
-    print(f"  evaluated       : {len(results)}")
+    print(f"  evaluated       : {len(screened)}")
+    if not_applicable:
+        print(f"  not applicable  : {len(not_applicable)} (balance-sheet financials — "
+              f"see section)")
     print(f"  could not source: {len(skipped)}")
     print(f"  passed          : {len(survivors)}")
     print(f"  watchlist       : {len(watchlist)} (quality passed, valuation failed)")
@@ -376,7 +382,7 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
             if r.one_off_task is not None:
                 _print_one_off_task(r.one_off_task)
 
-    line = one_off_not_run_line(results)
+    line = one_off_not_run_line(screened)
     if line:
         print(f"\n{line}")
 
@@ -416,6 +422,16 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
         for r in pre_revenue:
             print(f"  {r.ticker} ({_short(r.name)}){_univ_tag(r, membership, multi)}")
 
+    # --- balance-sheet financials (D2): set aside before any metric math ---
+    if not_applicable:
+        print(f"\nNOT_APPLICABLE ({len(not_applicable)}) — balance-sheet financials: loan, "
+              f"deposit, float or client flows run through operating cash flow, so FCF "
+              f"margin and the Rule of 40 are not meaningful. Not a rejection; judge "
+              f"them with bank or insurer measures:")
+        for r in not_applicable:
+            print(f"  {r.ticker} ({_short(r.name)}){_univ_tag(r, membership, multi)}: "
+                  f"{'; '.join(r.reasons)}")
+
     # --- recent IPOs (unseasoned listings — set aside, never in the shortlist) ---
     if recent_ipos:
         print(f"\nRECENT_IPO ({len(recent_ipos)}) — listed within the last "
@@ -423,7 +439,7 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
               f"history and IPO-year base rates are hostile. Revisit once seasoned:")
         for r in recent_ipos:
             print(f"  {r.ticker} ({_short(r.name)}){_univ_tag(r, membership, multi)}: "
-                  f"listed {r.company.ipo_date}")
+                  f"listed {r.company.ipo_date}{_applicability(r)}")
 
     # --- insufficient history (cleared the snapshot, lacked annual history) ---
     if insufficient:
@@ -432,7 +448,8 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
         for r in insufficient:
             c = r.consistency
             print(f"  {r.ticker} ({_short(r.name)}){_univ_tag(r, membership, multi)}: "
-                  f"{c.years_available} of {c.years_required} yrs available")
+                  f"{c.years_available} of {c.years_required} yrs available"
+                  f"{_applicability(r)}")
 
     # --- could not source ---
     if skipped:
@@ -587,6 +604,11 @@ def _print_one_off_task(o) -> None:
         print(f"      if confirmed: FY0 {o.eps_fy0_adj:.2f}, growth {o.growth_adj:.1f}%, "
               f"PEG {o.peg_if_confirmed:.2f} (passes <= {PEG_MAX:.0f}); "
               f"overrides.json: {o.override_json}")
+
+
+def _applicability(r: Result) -> str:
+    """The "applicability not checked" note for sections that print no other flags (#9)."""
+    return f"  [{r.applicability_note}]" if r.applicability_note else ""
 
 
 def _flags(r: Result) -> str:
