@@ -45,7 +45,11 @@ _BALANCE_SHEET = {
 # inputs, so patching these alone does not complete a NEEDS_DATA screen.
 _INFORMATIONAL = {"ipo_date", "current_price", "ath_price", "price_3mo_ago",
                   "eps_fy0", "eps_fy1", "estimate_currency", "fy1_analysts",
-                  "market_cap_converted"}
+                  "market_cap_converted",
+                  # fragility inputs (#98)
+                  "eps_fy1_low", "eps_fy1_high", "eps_fy1_30d_ago", "eps_fy1_90d_ago",
+                  "tax_provision", "pretax_income", "sbc_latest_q",
+                  "receivables_latest_q", "receivables_year_ago_q"}
 # Optional growth-estimate lines (quarter and FY pairs, see Company.revenue_latest_q
 # and revenue_fy, D22): patchable, never required — a from-scratch rescue supplies
 # revenue_ttm_prior instead, and a finite revenue_ttm_prior always wins.

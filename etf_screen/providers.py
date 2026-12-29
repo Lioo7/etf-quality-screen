@@ -42,7 +42,10 @@ _COMPANY_FIELDS = (
     "sbc_assumed_zero", "overridden_fields", "sector", "industry", "ipo_date",
     "current_price", "ath_price", "price_3mo_ago", "price_history_years",
     "eps_fy0", "eps_fy1", "estimate_currency", "fy1_analysts",
-    "market_cap_converted", "fy0_quarter_eps", "street_basis", "revenue_check", "history",
+    "market_cap_converted", "fy0_quarter_eps", "street_basis", "revenue_check",
+    "eps_fy1_low", "eps_fy1_high", "eps_fy1_30d_ago", "eps_fy1_90d_ago",
+    "tax_provision", "pretax_income", "sbc_latest_q", "receivables_latest_q",
+    "receivables_year_ago_q", "history",
 )
 
 # Bumped when a cached field changes meaning, so a same-day entry written by older
@@ -71,7 +74,8 @@ _COMPANY_FIELDS = (
 # an older year's capex, SBC, net income, EBIT or share counts.
 # v14 (#91): a delisted name is skipped, and a listing date the price history contradicts
 # is unknown; a v13 entry may hold either.
-_CACHE_SCHEMA = "v14"
+# v15 (#98): entries carry the fragility inputs; a v14 entry would read "not available".
+_CACHE_SCHEMA = "v15"
 
 # D30 (#91): the newest sign of trading may be this many days old (weekends, holidays) ...
 _MAX_PRICE_AGE_DAYS = 10
@@ -251,6 +255,12 @@ class MockProvider(DataProvider):
                            total_assets=1500, operating_income=200, total_equity=1000,
                            current_price=90.0, ath_price=100.0, price_3mo_ago=85.0,
                            price_history_years=8.0,
+                           # The one mock name with every fragility input (#98).
+                           eps_fy0=2.5, eps_fy1=3.0, estimate_currency="USD", fy1_analysts=12,
+                           eps_fy1_low=2.6, eps_fy1_high=3.3, eps_fy1_30d_ago=2.95,
+                           eps_fy1_90d_ago=2.8, tax_provision=45, pretax_income=245,
+                           revenue_latest_q=280, revenue_year_ago_q=196, sbc_latest_q=14,
+                           receivables_latest_q=140, receivables_year_ago_q=90,
                            name="Durable Compounder Inc.", basis="TTM",
                            sector="Technology", industry="Software—Application",
                            history=[
@@ -486,6 +496,7 @@ class YFinanceProvider(DataProvider):
         # (#74), inside this fetch's deadline; it never raises.
         q_inc, q_cf, sec_notes = _sec_fill(
             ticker, yahoo_q_inc, q_cf, info, self._sec, date.today())
+        estimates = _yf_estimates(tk)
         company = _extract_yf(
             ticker,
             q_inc=q_inc,
@@ -494,9 +505,11 @@ class YFinanceProvider(DataProvider):
             a_cf=a_cf,
             info=info,
             q_bal=q_bal, a_bal=a_bal, closes=closes,
-            estimates=_yf_estimates(tk), fx_lookup=self._fx_rate,
+            estimates=estimates, fx_lookup=self._fx_rate,
             revenue_estimates=_yf_revenue_estimates(tk),
             earnings_history=_yf_earnings_history(tk), fy0_q_inc=yahoo_q_inc,
+            # Same response as the estimates; after a failure yfinance would ask again.
+            eps_trend=None if estimates is None else _yf_eps_trend(tk),
         )
         company.revenue_check = revenue_check
         company.low_confidence.extend(repair_notes)
@@ -528,6 +541,10 @@ _TOTAL_EQUITY = [
 ]
 # Cost of revenue, for the per-year gross-margin annotation (banks/insurers
 # typically don't report this line -> gross margin is N/A for them, never guessed).
+# Fragility inputs (#98, D31): one label each, so a series never mixes two definitions.
+_TAX = ["Tax Provision"]
+_PRETAX = ["Pretax Income"]
+_RECEIVABLES = ["Accounts Receivable"]
 _COGS = ["Cost Of Revenue", "Reconciled Cost Of Revenue"]
 
 # Yahoo's own cross-check for its Total Revenue row (#84, D27).
@@ -634,7 +651,7 @@ def _matched_years(a_inc, a_cf):
 def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
                 q_bal=None, a_bal=None, closes=None, estimates=None,
                 fx_lookup=None, revenue_estimates=None, earnings_history=None,
-                fy0_q_inc=None) -> Company:
+                fy0_q_inc=None, eps_trend=None) -> Company:
     """Build a Company from Yahoo statement frames, on a single consistent basis.
 
     Factored out of the provider (no network here) so the basis-selection and
@@ -909,6 +926,21 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
             f"{ebit_gap.partition(' ')[2]} - ROIC not computable" if dated
             else "operating income (EBIT) not reported - ROIC not computable")
 
+    # Fragility inputs (#98, D31), advisory: a gap is None, never a partial sum and never
+    # a basis switch. Quarter figures only beside TTM ones, at the window's own dates.
+    sbc_latest_q = receivables_latest_q = receivables_year_ago_q = None
+    if basis == "TTM":
+        tax, pretax = (_window_line(q_inc, labels, window, "tax")[0]
+                       for labels in (_TAX, _PRETAX))
+        if not sbc_assumed_zero:
+            sbc_latest_q = _window_line(cf, _SBC, window[:1], "SBC")[0][0]
+        ar = _window_line(q_bal, _RECEIVABLES, [window[0], year_ago], "receivables")[0]
+        if ar is not None:
+            receivables_latest_q, receivables_year_ago_q = ar
+    else:
+        tax, pretax = (_year_line(fy_inc, labels, fy_years[:1], "tax")[0]
+                       for labels in (_TAX, _PRETAX))
+
     # Balance-sheet snapshot (most-recent column). Cash / total assets / total
     # equity are REQUIRED; goodwill and total debt get the assumed-zero treatment.
     if bal is None:
@@ -979,6 +1011,14 @@ def _extract_yf(ticker, q_inc, a_inc, q_cf, a_cf, info,
         eps_fy0=eps_fy0, eps_fy1=eps_fy1, estimate_currency=est_ccy,
         fy1_analysts=fy1_analysts, fy0_quarter_eps=fy0_quarter_eps,
         street_basis=street_basis,
+        eps_fy1_low=_table_num(estimates, "+1y", "low"),
+        eps_fy1_high=_table_num(estimates, "+1y", "high"),
+        eps_fy1_30d_ago=_table_num(eps_trend, "+1y", "30daysAgo"),
+        eps_fy1_90d_ago=_table_num(eps_trend, "+1y", "90daysAgo"),
+        tax_provision=None if tax is None else sum(tax),
+        pretax_income=None if pretax is None else sum(pretax),
+        sbc_latest_q=sbc_latest_q, receivables_latest_q=receivables_latest_q,
+        receivables_year_ago_q=receivables_year_ago_q,
         history=_annual_history(a_inc, a_cf, a_bal),
     )
 
@@ -1527,6 +1567,18 @@ def _yf_revenue_estimates(tk):
     return df if df is not None and getattr(df, "empty", True) is False else None
 
 
+def _yf_eps_trend(tk):
+    """Yahoo ``eps_trend`` (consensus EPS now and 7-90 days ago), or None on any failure.
+
+    Served from the response a successful ``earnings_estimate`` fetched: no extra request.
+    """
+    try:
+        df = tk.eps_trend
+    except Exception:
+        return None
+    return df if df is not None and getattr(df, "empty", True) is False else None
+
+
 def _yf_revenue_growth(table) -> float | None:
     """Consensus revenue growth % (``+1y`` avg over ``0y`` avg); None unless both > 0."""
     if table is None:
@@ -1710,6 +1762,16 @@ def _pos_num(v) -> float | None:
     except (TypeError, ValueError):
         return None
     return None if f != f else f
+
+
+def _table_num(table, row: str, col: str) -> float | None:
+    """One finite number from a Yahoo estimate table; absent table, row, column or NaN -> None."""
+    if table is None:
+        return None
+    try:
+        return _pos_num(table.loc[row, col])
+    except (KeyError, IndexError):
+        return None
 
 
 def _yf_consensus(estimates):
@@ -1941,6 +2003,7 @@ class FMPProvider(DataProvider):
         if shifted:
             low_conf.append("FY0 shifted: the fiscal year just ended is not yet "
                             "reported, so FY0/FY1 are one year ahead")
+        eps_fy1_low, eps_fy1_high = _fmp_fy1_range(est, date.today().isoformat())
         est_ccy = next((r.get("reportedCurrency") for r in inc + inc_a
                         if r.get("reportedCurrency")), None)
         # Statement-currency market cap (D18): same normalisation as the Yahoo path.
@@ -1953,6 +2016,11 @@ class FMPProvider(DataProvider):
         low_conf.extend(peg_notes)
         if net_income_ttm > 0 and forward_eps_growth is not None:  # #61 is Yahoo-only
             low_conf.append(ONE_OFF_UNAVAILABLE.format(FMP_CAUSE))
+
+        # Fragility inputs (#98): all 4 quarters or unknown. FMP has no quarter SBC,
+        # receivables or estimate revisions here; those stay None.
+        tax, pretax = ([_pos_num(q.get(k)) for q in inc[:4]]
+                       for k in ("incomeTaxExpense", "incomeBeforeTax"))
 
         return Company(
             ticker=ticker, revenue_ttm=revenue_ttm, revenue_ttm_prior=revenue_prior,
@@ -1971,6 +2039,9 @@ class FMPProvider(DataProvider):
             current_price=price,  # the quote price; no ATH / 3-month on FMP (D20)
             eps_fy0=eps_fy0, eps_fy1=eps_fy1, estimate_currency=est_ccy,
             fy1_analysts=fy1_analysts, street_basis="unavailable",
+            eps_fy1_low=eps_fy1_low, eps_fy1_high=eps_fy1_high,
+            tax_provision=None if None in tax else sum(tax),
+            pretax_income=None if None in pretax else sum(pretax),
             history=_fmp_annual_history(inc_a, cf_a, bal_a),
         )
 
@@ -2086,6 +2157,15 @@ def _fmp_fy_pair(estimates: list[dict], today: str, last_reported_fy_end: str | 
     fy1 = _pos_num(fy1_row.get("estimatedEpsAvg")) if fy1_row else None
     n = _pos_num(fy1_row.get("numberAnalystsEstimatedEps")) if fy1_row else None
     return fy0, fy1, int(n) if n is not None else None, shifted
+
+
+def _fmp_fy1_range(estimates: list[dict], today: str) -> tuple[float | None, float | None]:
+    """``(low, high)`` EPS of the FY1 row ``_fmp_fy_pair`` reads; None when absent."""
+    future = sorted((e for e in estimates or [] if e.get("date") and e["date"] >= today),
+                    key=lambda e: e["date"])
+    if len(future) < 2:
+        return None, None
+    return _pos_num(future[1].get("estimatedEpsLow")), _pos_num(future[1].get("estimatedEpsHigh"))
 
 
 PROVIDERS = {

@@ -11,12 +11,12 @@ from __future__ import annotations
 import csv
 import json
 from dataclasses import dataclass, field
-from math import isnan
+from math import isinf, isnan
 from pathlib import Path
 
 from tabulate import tabulate
 
-from .screen import UNLOCK_LABEL, Result
+from .screen import UNLOCK_LABEL, Result, fragility
 
 # Column order shared by both formats.
 COLUMNS = [
@@ -32,6 +32,9 @@ COLUMNS = [
     "pct_off_ath", "three_month_return", "hot", "price_history_years",
     "unlock_ps_price", "unlock_ps_pct", "unlock_peg_price", "unlock_peg_pct",
     "eps_fy0", "eps_fy1", "estimate_currency", "fy1_analysts",
+    "peg_cushion_pct", "eps_fy1_low", "eps_fy1_high", "peg_at_low", "peg_at_high",
+    "eps_fy1_rev_30d_pct", "eps_fy1_rev_90d_pct", "tax_rate_pct", "sbc_latest_q_pct",
+    "receivables_to_rev_chg_pts", "fragility_notes",
     "one_off_eps", "one_off_pct_fy0", "one_off_peg_if_confirmed", "one_off_worth_checking",
     "one_off_task", "one_off_unavailable_cause", "street_basis",
     "net_income_ttm", "rule40_hist", "consistency", "ipo_date",
@@ -136,6 +139,28 @@ def _one_off_fields(r: Result) -> dict:
     return row
 
 
+def _peg_at(peg: float | None) -> str:
+    """PEG at an estimate; "EPS falls" when it would not grow, N/A when unknown."""
+    return "EPS falls" if peg is not None and isinf(peg) else _num(peg)
+
+
+def _fragility_fields(r: Result) -> dict:
+    """#98: the numbers for every screened name; the notes only for PASS and WATCHLIST."""
+    f = fragility(r)
+    return {
+        "peg_cushion_pct": _num(f.peg_cushion_pct, 1),
+        "eps_fy1_low": _num(r.company.eps_fy1_low),
+        "eps_fy1_high": _num(r.company.eps_fy1_high),
+        "peg_at_low": _peg_at(f.peg_low), "peg_at_high": _peg_at(f.peg_high),
+        "eps_fy1_rev_30d_pct": _num(f.eps_rev_30d_pct, 1),
+        "eps_fy1_rev_90d_pct": _num(f.eps_rev_90d_pct, 1),
+        "tax_rate_pct": _num(f.tax_rate_pct, 1),
+        "sbc_latest_q_pct": _num(f.sbc_latest_q_pct, 1),
+        "receivables_to_rev_chg_pts": _num(f.receivables_chg_pts, 1),
+        "fragility_notes": "; ".join(f.notes) if r.passed or r.watchlist else "",
+    }
+
+
 def _result_row(r: Result) -> dict:
     return {
         "ticker": r.ticker, "name": r.name, "sector": r.sector, "track": r.track,
@@ -165,6 +190,7 @@ def _result_row(r: Result) -> dict:
         "eps_fy0": _num(r.company.eps_fy0), "eps_fy1": _num(r.company.eps_fy1),
         "estimate_currency": r.company.estimate_currency or "N/A",
         "fy1_analysts": "N/A" if r.company.fy1_analysts is None else r.company.fy1_analysts,
+        **_fragility_fields(r),
         **_one_off_fields(r),
         "one_off_unavailable_cause": r.one_off_unavailable_cause or "",
         "street_basis": r.company.street_basis or "N/A",

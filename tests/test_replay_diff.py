@@ -82,6 +82,14 @@ def test_same_verdict_with_new_reasons_or_values_is_listed():
     assert [c["ticker"] for c in changed] == ["G", "P", "S"]  # notes alone: advisory
 
 
+def test_fragility_is_compared_only_when_both_refs_compute_it():
+    new = {"A": _row(fragility={"tax_rate_pct": 1.5}), "B": _row(fragility={"peg_low": 1.0})}
+    assert rd.diff_rows({"A": _row(), "B": _row()}, new) == ([], [], [])
+    moved = {**new, "A": _row(fragility={"tax_rate_pct": 2.5})}
+    (change,) = rd.diff_rows(new, moved)[2]
+    assert change["ticker"] == "A" and change["causes"] == {"tax_rate_pct": [1.5, 2.5]}
+
+
 def test_status_counts():
     assert rd.status_counts({"a": _row(), "b": _row(), "c": _row("PASS")}) == {
         "REJECTED": 2, "PASS": 1}
@@ -148,6 +156,22 @@ def test_pull_one_records_every_key_the_replay_stub_serves():
     assert err is None
     assert set(d) == set(rd.ATTRS.values())  # nothing the stub maps is left unsaved
     assert asked  # the FX pair a replay needs was recorded
+
+
+def test_pull_one_stores_the_eps_trend_table():
+    # Past consensus values can't be fetched later (#98).
+    from etf_screen import providers as P
+
+    trend = pd.DataFrame({"current": [6.7], "30daysAgo": [6.8]}, index=["+1y"])
+
+    class FakeTicker:
+        eps_trend = trend
+
+        def __getattr__(self, name):
+            raise AttributeError(name)
+
+    d, _ = rd.pull_one(P, FakeTicker(), "TST", None)
+    assert d["eps_trend"] is trend
 
 
 def test_pull_one_reports_an_extraction_error_instead_of_swallowing_it():
@@ -238,6 +262,10 @@ def test_worker_replays_a_synthetic_snapshot_through_the_current_code(tmp_path):
     for t in ("GOOD", "EURO"):
         assert rows[t]["status"] not in ("ERROR", "SKIPPED"), rows[t]
         assert rows[t]["basis"] == "TTM"
+    # A snapshot older than the eps_trend table replays with the revisions unknown (#98).
+    assert "eps_trend" not in names["GOOD"]
+    assert rows["GOOD"]["fragility"]["eps_rev_30d_pct"] is None
+    assert rows["GOOD"]["fragility"]["sbc_latest_q_pct"] is not None
     assert rows["NEWCO"]["status"] == "RECENT_IPO"
     assert rows["NOBAL"]["status"] == "SKIPPED"
     assert rows["GONE"]["status"] == "SKIPPED" and "may be delisted" in rows["GONE"]["why"]

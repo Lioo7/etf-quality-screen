@@ -68,10 +68,14 @@ ATTRS = {
     "balance_sheet": "a_bal", "balancesheet": "a_bal",
     "info": "info", "earnings_estimate": "estimates",
     "revenue_estimate": "revenue_estimates", "earnings_history": "earnings_history",
+    "eps_trend": "eps_trend",
 }
 #: Result / Company numbers shown when they differ between refs.
 CAUSES = ("basis", "growth", "rule40", "p_s", "peg", "net_debt_to_fcf", "sbc_pct",
           "roic", "goodwill_to_assets")
+#: Fragility figures (#98), compared only between refs that both compute them.
+FRAGILITY = ("peg_cushion_pct", "peg_low", "peg_high", "eps_rev_30d_pct", "eps_rev_90d_pct",
+             "tax_rate_pct", "sbc_latest_q_pct", "receivables_chg_pts")
 STATUS_ORDER = ("PASS", "WATCHLIST", "NEEDS_DATA", "RECENT_IPO", "INSUFFICIENT_HISTORY",
                 "REJECTED", "NOT_APPLICABLE", "PRE_REVENUE", "NOT_EVALUABLE", "SKIPPED",
                 "ERROR")
@@ -92,6 +96,10 @@ def _change(t: str, x: dict, y: dict) -> dict:
                       if not _same(x.get(k), y.get(k))},
            "notes_added": [n for n in ny if n not in nx],
            "notes_removed": [n for n in nx if n not in ny]}
+    fx, fy = x.get("fragility"), y.get("fragility")
+    if fx is not None and fy is not None:
+        out["causes"].update({k: [fx.get(k), fy.get(k)] for k in FRAGILITY
+                              if not _same(fx.get(k), fy.get(k))})
     if x.get("reasons") != y.get("reasons"):
         out["reasons"] = [x.get("reasons"), y.get("reasons")]
     if x.get("why") != y.get("why"):
@@ -313,6 +321,9 @@ def worker(ref_root: Path, snap: Path, offline: bool, tickers: list[str] | None)
                "basis": getattr(c, "basis", None)}
         for k in CAUSES[1:]:
             row[k] = _num(getattr(r, k, None))
+        if hasattr(screen, "fragility"):
+            f = screen.fragility(r)
+            row["fragility"] = {k: _num(getattr(f, k, None)) for k in FRAGILITY}
         rows[t] = row
     sec_failed = sum(any(n.startswith("SEC fill failed") for n in r.get("notes", []))
                      for r in rows.values())
@@ -423,7 +434,7 @@ def pull_one(P, tk, t: str, fx_lookup) -> tuple[dict, str | None]:
          "a_bal": P._df(tk, "balance_sheet", "balancesheet"),
          "info": P._info(tk), "estimates": P._yf_estimates(tk),
          "revenue_estimates": P._yf_revenue_estimates(tk),
-         "earnings_history": P._yf_earnings_history(tk)}
+         "earnings_history": P._yf_earnings_history(tk), "eps_trend": P._yf_eps_trend(tk)}
     try:  # the stored frames stay raw; the extraction reads them as the provider does
         q_inc, a_inc, q_cf, a_cf, *_ = P._repair_statements(
             d["q_inc"], d["a_inc"], d["q_cf"], d["a_cf"])

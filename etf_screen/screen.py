@@ -68,7 +68,8 @@ sector context (``sector_medians()``, ``annotate_sector_context()``), ROIC histo
 ``pct_off_ath``, ``three_month_return``, ``HOT``), the EQ capex-intensity note
 (``eq_capex_intensity``), the OTC ADR flag (``otc_adr_data_suspect``) and the Financial
 Services asterisk (``financial_sector_note``), the "applicability not checked" note
-(``applicability_note``), the street-EPS basis (``Company.street_basis``, D19)
+(``applicability_note``), the street-EPS basis (``Company.street_basis``, D19), the
+fragility figures and notes (``fragility()``, D31; read off a finished ``Result``)
 and the revenue check (``Company.revenue_check``, D27). Per-year ``AnnualPeriod`` fields
 that are missing skip that year for that metric only; they never truncate the consistency run,
 which keys solely on revenue/OCF/capex/SBC.
@@ -79,7 +80,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from math import isnan, nan
+from math import inf, isnan, nan, sqrt
 from calendar import monthrange
 from datetime import date
 from statistics import mean, median, pstdev
@@ -163,6 +164,13 @@ PRICING_POWER_MIN_YEARS = 5       # minimum usable years to claim pricing power
 # of QQQ + SPY. The window is short so an old restated year doesn't flag a name.
 CYCLICAL_GM_STDDEV_MIN = 5.0
 CYCLICAL_GM_YEARS = 3
+
+# --- fragility notes (INFORMATIONAL ONLY — never gate a verdict; D31, #98) ---
+# Chosen on the full QQQ + SPY distribution. The EPS range and the PEG cushion have no
+# threshold: about two thirds of the names passing PEG fail it at the lowest estimate.
+LOW_TAX_RATE_MAX = 5.0           # TTM tax / pretax income below this %, negative included
+SBC_RISING_MIN_PTS = 1.0         # last-quarter SBC % at least this far above the TTM %
+RECEIVABLES_RISE_MIN_PTS = 10.0  # receivables / quarterly revenue, points up on the year
 
 # --- IPO seasoning (classification; keeps unseasoned listings off the shortlist) ---
 IPO_SEASONING_MONTHS = 12   # default; CLI-configurable via --ipo-seasoning-months
@@ -433,6 +441,17 @@ class Company:
     # "ok", "corrected" (the sum replaced a wrong or absent row) or "not checked" (no
     # such rows). None = unknown (provider does not check).
     revenue_check: str | None = None
+    # Raw inputs of the fragility notes (#98, D31), INFORMATIONAL only. None = unknown.
+    eps_fy1_low: float | None = None         # lowest and highest FY1 EPS estimate
+    eps_fy1_high: float | None = None
+    eps_fy1_30d_ago: float | None = None     # the FY1 average 30 and 90 days ago
+    eps_fy1_90d_ago: float | None = None
+    tax_provision: float | None = None       # both on the revenue basis (TTM or annual)
+    pretax_income: float | None = None
+    # Newest quarter, and the year-ago one: TTM basis only, like revenue_latest_q.
+    sbc_latest_q: float | None = None
+    receivables_latest_q: float | None = None
+    receivables_year_ago_q: float | None = None
     # Annual statement history (OLDEST -> NEWEST) for the multi-year consistency
     # gate. Empty when the data layer could not source a contiguous run.
     history: list[AnnualPeriod] = field(default_factory=list)
@@ -1556,6 +1575,136 @@ def cyclical_note(mp: MarginProfile | None) -> str | None:
         note += (f"; net loss in {losses}, then the highest profit on record "
                  f"in FY{newest_label}")
     return note
+
+
+# ---------------------------------------------------------------------------
+# Fragility figures and notes (advisory, #98 / D31) — pure, no IO
+# ---------------------------------------------------------------------------
+NOT_AVAILABLE = "not available"
+
+
+@dataclass
+class Fragility:
+    """How much a verdict leans on fragile numbers — advisory only, never a gate.
+
+    A figure that can't be computed is None and its ``*_cause`` says why. A PEG of
+    ``inf`` means EPS would not grow at that estimate, so there is no PEG.
+    """
+
+    peg_cushion_pct: float | None = None   # FY1 EPS can fall this % before PEG > PEG_MAX
+    cushion_cause: str = NOT_AVAILABLE
+    peg_low: float | None = None           # PEG at the lowest / highest FY1 estimate
+    peg_high: float | None = None
+    range_cause: str = NOT_AVAILABLE
+    eps_rev_30d_pct: float | None = None   # FY1 average now vs 30 / 90 days ago
+    eps_rev_90d_pct: float | None = None
+    tax_rate_pct: float | None = None
+    tax_cause: str = NOT_AVAILABLE
+    sbc_latest_q_pct: float | None = None
+    sbc_cause: str = NOT_AVAILABLE
+    receivables_chg_pts: float | None = None  # receivables / quarterly revenue, on the year
+    receivables_cause: str = NOT_AVAILABLE
+    checks: list[str] = field(default_factory=list)  # short labels of the raised notes
+    notes: list[str] = field(default_factory=list)   # the same notes in full
+
+
+def fragility(r: Result) -> Fragility:
+    """The figures for one finished ``Result``. :func:`evaluate` never calls this, so
+    nothing here can reach a verdict, a track or the rank."""
+    c, f = r.company, Fragility()
+    if not r.evaluable:
+        return f
+
+    track_b = c.net_income_ttm <= 0  # PEG never judged it, whatever the consensus says
+    if r.pass_peg and not track_b and c.forward_pe > 0:  # an override can be negative
+        f.peg_cushion_pct = _peg_cushion(c)
+    else:
+        f.cushion_cause = f"{NOT_AVAILABLE} ({_no_cushion_cause(r)})"
+
+    overridden = {"forward_pe", "forward_eps_growth", "eps_fy0", "eps_fy1"} \
+        & set(c.overridden_fields)
+    if track_b:
+        f.range_cause = f.cushion_cause
+    elif overridden:  # the estimates and the P/E may no longer describe the same EPS
+        f.range_cause = f"{NOT_AVAILABLE} (PEG inputs overridden)"
+    elif r.one_off is None:
+        f.peg_low = _peg_at_estimate(c, c.eps_fy1_low)
+        f.peg_high = _peg_at_estimate(c, c.eps_fy1_high)
+    if c.eps_fy1 is not None and "eps_fy1" not in overridden:
+        f.eps_rev_30d_pct, f.eps_rev_90d_pct = (
+            100 * (c.eps_fy1 / ago - 1) if ago is not None and ago > 0 else None
+            for ago in (c.eps_fy1_30d_ago, c.eps_fy1_90d_ago))
+
+    if c.tax_provision is not None and c.pretax_income is not None:
+        if c.pretax_income > 0:
+            f.tax_rate_pct = pct(c.tax_provision, c.pretax_income)
+        else:
+            f.tax_cause = "no rate (pretax loss)"
+    if f.tax_rate_pct is not None and f.tax_rate_pct < LOW_TAX_RATE_MAX:
+        f.checks.append("low tax")
+        f.notes.append(f"tax rate {f.tax_rate_pct:.1f}% is below {LOW_TAX_RATE_MAX:.0f}%: "
+                       f"a normal rate would lower earnings, check why it is low")
+
+    if c.basis == "annual":  # quarter figures are never set beside annual ones
+        f.sbc_cause = f.receivables_cause = f"{NOT_AVAILABLE} (annual basis)"
+        return f
+    rev, rev_ago = c.revenue_latest_q, c.revenue_year_ago_q
+    if {"sbc_ttm", "revenue_ttm"} & set(c.overridden_fields) \
+            and "sbc_latest_q" not in c.overridden_fields:
+        # A verified TTM figure against the source's quarter compares sources, not time.
+        f.sbc_cause = f"{NOT_AVAILABLE} (TTM figure overridden)"
+    elif c.sbc_latest_q is not None and rev is not None and rev > 0:
+        f.sbc_latest_q_pct = pct(c.sbc_latest_q, rev)
+        if f.sbc_latest_q_pct - r.sbc_pct >= SBC_RISING_MIN_PTS - 1e-9:  # float-safe >=
+            f.checks.append("SBC rising")
+            f.notes.append(f"SBC {f.sbc_latest_q_pct:.1f}% of revenue last quarter vs "
+                           f"{r.sbc_pct:.1f}% TTM (can be seasonal)")
+    if None not in (c.receivables_latest_q, c.receivables_year_ago_q, rev, rev_ago) \
+            and rev > 0 and rev_ago > 0:
+        now, ago = pct(c.receivables_latest_q, rev), pct(c.receivables_year_ago_q, rev_ago)
+        f.receivables_chg_pts = now - ago
+        if f.receivables_chg_pts >= RECEIVABLES_RISE_MIN_PTS - 1e-9:
+            f.checks.append("receivables")
+            f.notes.append(f"receivables rose from {ago:.1f}% to {now:.1f}% of quarterly "
+                           f"revenue in a year: sales may be booked faster than collected")
+    return f
+
+
+def _peg_cushion(c: Company) -> float:
+    """How far (%) consensus FY1 EPS can fall before PEG exceeds ``PEG_MAX``, with price
+    and FY0 unchanged. Only for a passing PEG (forward P/E and growth both positive).
+
+    With f = forward P/E, g = FY1/FY0 - 1 and k the share of FY1 left, the P/E becomes f/k
+    and growth k(1+g) - 1. PEG = M gives 100M(1+g)k^2 - 100Mk - f = 0; k is its positive root.
+    """
+    m, grown = 100 * PEG_MAX, 1 + c.forward_eps_growth / 100
+    k = (m + sqrt(m * m + 4 * m * grown * c.forward_pe)) / (2 * m * grown)
+    return 100 * (1 - k)
+
+
+def _no_cushion_cause(r: Result) -> str:
+    """Why a name has no passing PEG to measure the cushion from."""
+    if r.company.net_income_ttm <= 0:
+        return "PEG not used on Track B"
+    if r.pass_peg:
+        return "no positive forward P/E"
+    if r.peg is not None:
+        return f"PEG {r.peg:.2f} is already above {PEG_MAX:.0f}"
+    if r.one_off is None and r.company.forward_eps_growth is not None:
+        return "consensus EPS falls"
+    return "PEG untestable"
+
+
+def _peg_at_estimate(c: Company, eps: float | None) -> float | None:
+    """PEG if ``eps`` were the FY1 consensus, FY0 unchanged; ``inf`` when EPS would not
+    grow, None when unknown. Scales the verdict's own P/E, so an FX conversion carries over.
+    """
+    if None in (eps, c.eps_fy0, c.eps_fy1, c.forward_pe, c.forward_eps_growth) \
+            or c.eps_fy0 <= 0:
+        return None
+    if eps <= c.eps_fy0:
+        return inf
+    return c.forward_pe * c.eps_fy1 / eps / (100 * (eps / c.eps_fy0 - 1))
 
 
 # ---------------------------------------------------------------------------
