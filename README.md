@@ -804,7 +804,7 @@ consult a qualified professional before any financial decision.
 ## Development
 
 ```bash
-pytest -q          # ~190 tests (4 live-network, skipped unless RUN_LIVE_TESTS=1):
+pytest -q          # over 800 tests (5 live-network, skipped unless RUN_LIVE_TESTS=1):
                    # acceptance fixtures, edge cases, data layer,
                    # basis consistency, SBC-assumed-0, overrides, export,
                    # sector context (incl. the verdicts-unchanged regression),
