@@ -5,7 +5,8 @@
 - The screen is not backtested. There is no evidence yet that passing companies do better.
 - The limits are judgment calls. PEG of 2 fits a well-known rule of thumb from Peter
   Lynch, but he used growth over several years and the screen uses one. We found no
-  published source for the price-to-sales limit or the 15% stock pay limit.
+  published source for the price-to-sales limit, the 15% stock pay limit or the 80%
+  earnings-quality limit.
 
 **About the method**
 
@@ -16,8 +17,12 @@
 - **Heavy investment looks like poor earnings quality.** Micron is rejected with 61% of
   profit arriving as cash, against a limit of 80%, while spending 28% of revenue on
   factories and equipment. The check cannot tell spending on growth from weak accounting.
-  Nvidia is also rejected, with 76% of profit arriving as cash. Heavy investment doesn't
-  explain that one: its capital spending is 2.5% of revenue.
+- **The same check rejects Nvidia, and we can't say if that is a mistake.** 76% of its
+  profit arrived as cash over the last three fiscal years. Heavy investment doesn't
+  explain it: capital spending is 2.5% of revenue. Much of the gap is money customers
+  still owe and growing inventory. Customers have since taken longer to pay: 64 days in
+  the October 2026 quarter, up from 45 in the April quarter. This can be fast growth or
+  weaker sales quality.
 - **The price-to-sales limit ignores margins**, as Visa shows.
 - **Growth by acquisition counts as growth.** The screen does not separate the two.
 - **Banks, insurers, brokers, asset managers and lenders are not judged at all.** The cash
