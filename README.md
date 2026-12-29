@@ -213,6 +213,33 @@ are marked `gm_not_applicable` — never guessed. Advisory only, **not** a gate:
 hard-gating on GM would double-punish semis/industrials that can be excellent
 businesses at structurally lower margins.
 
+**Cyclical flag (informational).** At a cycle peak, trailing profits are at their
+best and P/E, PEG and P/S all look cheapest, exactly when the risk is highest. A name
+is tagged `CYCLICAL` when its gross margin swung by 5 points or more (stddev over the
+newest 3 fiscal years; about the top 5% of QQQ and SPY names). Flagged PASS, WATCHLIST
+and NEEDS_DATA names get their own report section, which says where the margin stands:
+
+- *at its highest on record*: trailing profits may be near a cycle peak;
+- *below its high of X% (FY)*: profits may already be falling, while trailing figures
+  still look cheap.
+
+"On record" means the years the provider returns, usually 4 on Yahoo; an older year with
+no known margin shows as `N/A` in the note. An earlier net loss followed by a record
+profit is added as a detail. The export has `cyclical` and `gm_stddev_3y`, and its header
+names the flagged names. If any of the newest 3 years has no cost of revenue, the flag is
+`N/A`, never guessed.
+
+**Not flagged doesn't mean not cyclical.** LRCX, ASML and KLAC are cyclical but have
+stable margins, so they are missed. The reverse also happens: a young company whose
+margins rise as it scales can be flagged. The flag **never** changes pass/fail, track
+or ranking (D3).
+
+**Concentration (informational).** One line under the shortlist, also in the export
+header, says how many PASS names share a sector or industry label, for example
+`Technology 6 of 11; shared industries: Computer Hardware 2 (SNDK, STX)`. It counts
+labels only, so it can't show names in different industries that depend on the same
+customers or spending.
+
 **ROIC history (advisory).** A single year's ROIC is noisy — one restructuring
 charge or a cyclical margin peak can swing it violently. Alongside the snapshot
 gate above (unchanged), each snapshot qualifier also gets the **median** ROIC

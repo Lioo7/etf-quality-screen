@@ -30,8 +30,9 @@ from .constituents import (DEFAULT_MAX_AGE_DAYS, UNION_SEP, holdings_from_csv,
 from .overrides import apply_override, company_from_override, load_overrides
 from .providers import DEFAULT_FETCH_TIMEOUT, PROVIDERS, DataProvider, DataUnavailable
 from .screen import (
-    ONE_OFF_STRUCTURAL, PEG_MAX, UNLOCK_LABEL, UNLOCK_SUPPRESSED_NOTE, Result, ScreenStatus,
-    annotate_sector_context, evaluate, peg_untestable_reason, rank,
+    CYCLICAL_GM_STDDEV_MIN, CYCLICAL_GM_YEARS, ONE_OFF_STRUCTURAL, PEG_MAX, UNLOCK_LABEL,
+    UNLOCK_SUPPRESSED_NOTE, Result, ScreenStatus, annotate_sector_context, cyclical_note,
+    evaluate, peg_untestable_reason, rank,
 )
 
 
@@ -223,7 +224,9 @@ def _do_export(args, source, as_of, stale, results, skipped, names, label,
             universe, run_date, args.export)
         path.parent.mkdir(parents=True, exist_ok=True)
     prov = export_mod.Provenance(args.provider, universe, source, as_of, run_date,
-                                 stale=stale, health=list(health))
+                                 stale=stale, health=list(health),
+                                 context=[ln for ln in (concentration_line(results),
+                                                        cyclical_line(results)) if ln])
     rows = export_mod.build_rows(results, skipped, names, membership)
     export_mod.export(path, args.export, prov, rows)
     print(f"\nExported {len(rows)} rows to {path}")
@@ -341,6 +344,10 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
     else:
         print("  (empty — a strict screen producing no survivors is a valid result)")
 
+    concentration = concentration_line(results)
+    if concentration:
+        print(f"\n{concentration}")
+
     # --- sector context (informational; gated behind --sector-context) ---
     if args.sector_context:
         _report_sector_context(survivors, results, sector_stats)
@@ -353,6 +360,17 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
                   f"(Rule40 {_f(r.rule40)}, P/S {_f(r.p_s, 1)} vs guardrail "
                   f"{_f(r.ps_guardrail, 1)}, SBC {_f(r.sbc_pct)}%"
                   f"{', PEG ' + _peg(r.peg) if r.peg else ''}){_flags(r)}")
+
+    # --- cyclical flag (informational, D3): never a gate, never reorders the table ---
+    flagged = _cyclical_names(results)
+    if flagged:
+        print(f"\nCYCLICAL ({len(flagged)}) — informational, never changes a verdict: gross "
+              f"margin swung by {CYCLICAL_GM_STDDEV_MIN:.0f}+ points (stddev over the newest "
+              f"{CYCLICAL_GM_YEARS} fiscal years). Not flagged doesn't mean not cyclical: "
+              f"LRCX, ASML and KLAC are cyclical with stable margins:")
+        for r in flagged:
+            print(f"  {r.ticker} ({_short(r.name)}){_univ_tag(r, membership, multi)}, "
+                  f"{r.status.name}: {cyclical_note(r.margin_profile)}")
 
     # --- watchlist: quality passed, valuation failed — valuation-pass prices ---
     if watchlist:
@@ -578,6 +596,44 @@ def _short(s: str, n: int = 24) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def _cyclical_names(results: list[Result]) -> list[Result]:
+    """Flagged PASS, then WATCHLIST, then NEEDS_DATA names (D3)."""
+    return [r for status in (ScreenStatus.PASS, ScreenStatus.WATCHLIST, ScreenStatus.NEEDS_DATA)
+            for r in results
+            if r.status is status and r.margin_profile and r.margin_profile.cyclical]
+
+
+def cyclical_line(results: list[Result]) -> str | None:
+    """The export-header line naming the flagged names, or None."""
+    names = ", ".join(f"{r.ticker} ({r.status.name})" for r in _cyclical_names(results))
+    return f"cyclical flag: {names}" if names else None
+
+
+def concentration_line(results: list[Result]) -> str | None:
+    """How many PASS names share a sector or industry label; None when none do (#15).
+
+    Labels only: a theme that spans industries is never inferred. Names the largest
+    sector (every one on a tie) and each industry with two or more names.
+    """
+    passed = [r for r in results if r.passed]
+    sectors = Counter(r.sector for r in passed if r.sector not in ("", "Unknown"))
+    industries: dict[str, list[str]] = {}
+    for r in passed:
+        if r.company.industry not in ("", "Unknown", None):
+            industries.setdefault(r.company.industry, []).append(r.ticker)
+    parts = []
+    top = max(sectors.values(), default=0)
+    if top >= 2:
+        parts.append(", ".join(f"{s} {n} of {len(passed)}"
+                               for s, n in sorted(sectors.items()) if n == top))
+    shared = sorted(((i, sorted(t)) for i, t in industries.items() if len(t) >= 2),
+                    key=lambda it: (-len(it[1]), it[0]))
+    if shared:
+        parts.append("shared industries: " + ", ".join(
+            f"{i} {len(t)} ({', '.join(t)})" for i, t in shared))
+    return f"concentration (PASS names): {'; '.join(parts)}" if parts else None
+
+
 def one_off_not_run_line(results: list[Result]) -> str | None:
     """One summary line for the structural reasons the #61 check did not run (D19)."""
     kinds = Counter(ONE_OFF_STRUCTURAL[c] for r in results
@@ -631,6 +687,8 @@ def _flags(r: Result) -> str:
         tags.append("pricing_power")
     if r.margin_profile and r.margin_profile.not_applicable:
         tags.append("gm_not_applicable")
+    if r.margin_profile and r.margin_profile.cyclical:
+        tags.append("CYCLICAL")
     if r.hot:
         tags.append("HOT: parabolic near ATH — patience case, not a rejection")
     return f"  [{' | '.join(tags)}]" if tags else ""

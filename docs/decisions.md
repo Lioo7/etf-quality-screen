@@ -33,6 +33,14 @@ Banks, insurers, brokers, asset managers and consumer lenders get `NOT_APPLICABL
 ## D3 — Cyclicality is an informational flag (2026-11-19)
 Add an informational `CYCLICAL` flag only. Changing the trend-mode rule (e.g. median instead of mean) is deferred until the PEG fix lands and 2–3 runs show whether it is needed. Reason: a median rule would also drop young accelerating names (RDDT) that are not cyclical.
 
+**The rule (#15, 2026-12-29).** `CYCLICAL` = gross-margin stddev over the newest 3 fiscal years ≥ 5.0 points. Chosen on the 2026-11-23 and 2026-12-28 QQQ + SPY snapshots, where the 95th percentile is 5.4. In December it flags 24 of 449 screened names; among PASS and WATCHLIST only SNDK, NEM and STX.
+
+- **Why 3 years, not all of them.** The 4-year stddev also flags APP, whose oldest year still includes a business it later sold.
+- **Why not "loss year, then record profit".** It also flags growth companies that turned profitable (APP, RDDT, PLTR). It is a detail in the note instead.
+- **Why the flag doesn't require the margin to be at its high.** That would switch the warning off in the first down year. The note states the position instead: at the high, or below it.
+- **Known misses.** Cyclicals with stable margins (LRCX, ASML, KLAC). Not flagged doesn't mean not cyclical. A missing cost of revenue in the newest 3 years means unknown, not "no".
+- **Concentration line.** Counts PASS names by sector and industry label. A theme such as AI spending is never inferred.
+
 ## D4 — Universes come from issuer CSVs, never a silent stale list (2026-11-19)
 The issuer CSV is the primary source for QQQ and ARKK, refreshed automatically when stale and validated. A run never uses a stale list silently; `--allow-stale` is explicit. Reason: Wikipedia's Nasdaq-100 page lost its constituents table and the tool fell back to a July static list with only a stderr warning.
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Informational CYCLICAL flag and concentration line (#15, D3).** A name whose gross
+  margin swung by 5 points or more (stddev over the newest 3 fiscal years) is tagged
+  `CYCLICAL`. Flagged PASS, WATCHLIST and NEEDS_DATA names get a report section that says
+  whether the margin is at its high or already below it. A second line shows how many PASS
+  names share a sector or industry. Both are in the export header, and the export gains
+  `cyclical` and `gm_stddev_3y`. On the December snapshot SNDK, NEM and STX are flagged.
+  No verdict, track or rank changes.
+
 - **Delisted stocks are no longer screened (#91, D30).** Yahoo keeps serving a delisted
   company's statements and last quote, with a false listing date, so AES and TECH showed up
   as recent IPOs in the December snapshot. A name with no quote or price bar in the 10 days

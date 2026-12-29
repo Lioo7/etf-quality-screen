@@ -28,6 +28,7 @@ COLUMNS = [
     "earnings_quality_ratio", "earnings_quality_years", "earnings_quality_applicable",
     "eq_capex_intensity_pct",
     "gm_latest", "gm_stddev", "gm_years", "pricing_power", "gm_not_applicable",
+    "cyclical", "gm_stddev_3y",
     "pct_off_ath", "three_month_return", "hot", "price_history_years",
     "unlock_ps_price", "unlock_ps_pct", "unlock_peg_price", "unlock_peg_pct",
     "eps_fy0", "eps_fy1", "estimate_currency", "fy1_analysts",
@@ -49,6 +50,7 @@ class Provenance:
     run_date: str
     stale: bool = False  # constituents from a stale list (--allow-stale only)
     health: list[str] = field(default_factory=list)  # data-health lines (#13)
+    context: list[str] = field(default_factory=list)  # concentration, cyclical flag (#15)
 
 
 # Default directory for exports (git-ignored, regenerable point-in-time
@@ -114,6 +116,12 @@ def _gm_field(r: Result, attr: str, nd: int = 1):
     return "N/A" if val is None else _num(val, nd)
 
 
+def _cyclical(r: Result):
+    """True / False, or N/A when unknown (no profile, or a recent year has no margin)."""
+    mp = r.margin_profile
+    return "N/A" if mp is None or mp.cyclical is None else mp.cyclical
+
+
 def _one_off_fields(r: Result) -> dict:
     """#61: the embedded amount when the check fired; the task only on NEEDS_DATA."""
     o, task = r.one_off, r.one_off_task
@@ -149,6 +157,7 @@ def _result_row(r: Result) -> dict:
         "gm_years": _gm_field(r, "years_used", 0),
         "pricing_power": bool(r.margin_profile and r.margin_profile.pricing_power),
         "gm_not_applicable": bool(r.margin_profile and r.margin_profile.not_applicable),
+        "cyclical": _cyclical(r), "gm_stddev_3y": _gm_field(r, "gm_stddev_3y"),
         "pct_off_ath": _num(r.pct_off_ath), "three_month_return": _num(r.three_month_return),
         "hot": r.hot, "price_history_years": _num(r.company.price_history_years, 1),
         "unlock_ps_price": _num(r.unlock_ps_price), "unlock_ps_pct": _num(r.unlock_ps_pct),
@@ -228,6 +237,7 @@ def _prov_lines(prov: Provenance) -> list[str]:
         f"unlock columns: {UNLOCK_LABEL}; unlock_ps_pct / unlock_peg_pct = "
         f"% move from today's price",
         *[f"data health: {ln}" for ln in prov.health],
+        *prov.context,
     ]
 
 
