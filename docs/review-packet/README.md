@@ -17,6 +17,13 @@ reviewed the rules. The aim of this packet is to find what they get wrong.
 4. [Known limitations](limitations.md): what we already know is weak.
 5. [The feedback form](feedback.md): copy it and fill in what you can.
 
+![Quality-growth stock screen poster: four first checks (Rule of 40, price to
+sales, PEG, stock pay), quality checks (net debt, goodwill, earnings quality), a
+3-year check, the three results (PASS, WATCHLIST, REJECTED), and warnings that
+never change a result.](../architecture.png)
+
+The poster leaves out the separate route for loss-making companies.
+
 ## The five questions
 
 1. Is stock-based compensation above 15% of revenue a reason to reject a company, or only
