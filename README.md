@@ -24,9 +24,12 @@ Screening logic and data sourcing are kept strictly separate:
 
 ## Methodology
 
-![ETF Quality-Growth Screening Architecture: data inputs and derivation, the
-four absolute quality gates, and the two-track routing with a valuation-trap
-firewall.](docs/architecture.png)
+![Quality-growth stock screen poster: four first checks (Rule of 40, price to
+sales, PEG, stock pay), quality checks (net debt, goodwill, earnings quality), a
+3-year check, the three results (PASS, WATCHLIST, REJECTED), and warnings that
+never change a result.](docs/architecture.png)
+
+The poster leaves out the separate route for loss-making companies.
 
 All metrics are computed from **raw statement lines** — never pre-packaged
 ratios.
