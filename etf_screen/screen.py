@@ -64,7 +64,7 @@ every windowed year; ``trend`` = latest >= 40 + mean >= 30 + no lumpy sub-floor 
 Informational-only layers (never gate, never rank, never change ``passed``/``track``):
 sector context (``sector_medians()``, ``annotate_sector_context()``), ROIC history
 (``roic_history()`` -> ``roic_durable``), gross-margin profile (``margin_profile()`` ->
-``pricing_power`` / ``gm_not_applicable``), entry timing (``_entry_timing()`` ->
+``pricing_power`` / ``gm_not_applicable`` / ``cyclical``, D3), entry timing (``_entry_timing()`` ->
 ``pct_off_ath``, ``three_month_return``, ``HOT``), the EQ capex-intensity note
 (``eq_capex_intensity``), the OTC ADR flag (``otc_adr_data_suspect``) and the Financial
 Services asterisk (``financial_sector_note``), the "applicability not checked" note
@@ -157,6 +157,12 @@ EQ_CAPEX_INTENSITY_NOTE_MIN = 15.0
 PRICING_POWER_GM_MIN = 40.0       # gross margin % floor
 PRICING_POWER_STDDEV_MAX = 5.0    # gross margin stddev ceiling, percentage points
 PRICING_POWER_MIN_YEARS = 5       # minimum usable years to claim pricing power
+
+# --- cyclical flag (INFORMATIONAL ONLY — never gates a verdict; D3, #15) ----
+# Gross-margin stddev over the newest fiscal years, percentage points; ~95th percentile
+# of QQQ + SPY. The window is short so an old restated year doesn't flag a name.
+CYCLICAL_GM_STDDEV_MIN = 5.0
+CYCLICAL_GM_YEARS = 3
 
 # --- IPO seasoning (classification; keeps unseasoned listings off the shortlist) ---
 IPO_SEASONING_MONTHS = 12   # default; CLI-configurable via --ipo-seasoning-months
@@ -1472,6 +1478,14 @@ class MarginProfile:
     years_used: int
     pricing_power: bool        # gm_latest >= 40, stddev < 5pp, over >= 5 usable years
     not_applicable: bool       # zero usable years (e.g. banks/insurers -> no COGS line)
+    # The CYCLICAL flag (D3): stddev over the newest 3 fiscal years >= 5pp. Both None =
+    # unknown (one of those years has no gross margin), never "not cyclical".
+    cyclical: bool | None = None
+    gm_stddev_3y: float | None = None
+    gm_by_year: list[tuple[str, float | None]] = field(default_factory=list)  # None: unknown
+    # Loss years before a newest year with the highest net income in the window; empty
+    # when that isn't the pattern or a year's net income is missing.
+    loss_years_before_record: list[str] = field(default_factory=list)
 
 
 def margin_profile(history: list[AnnualPeriod]) -> MarginProfile:
@@ -1480,7 +1494,8 @@ def margin_profile(history: list[AnnualPeriod]) -> MarginProfile:
     Up to the last 10 annual periods are considered; a year is skipped (never
     fabricated) when ``cogs`` is absent — the expected case for banks/insurers,
     which don't report a cost-of-revenue line. Zero usable years is flagged
-    ``not_applicable`` rather than reporting a misleading N/A-as-zero margin.
+    ``not_applicable`` rather than reporting a misleading N/A-as-zero margin. The
+    cyclical flag needs a margin in each of the newest 3 years and never bridges a gap.
     """
     usable = [(p.fiscal_label, pct(p.revenue - p.cogs, p.revenue))
               for p in history[-10:] if p.cogs is not None]
@@ -1497,7 +1512,50 @@ def margin_profile(history: list[AnnualPeriod]) -> MarginProfile:
         and gm_stddev < PRICING_POWER_STDDEV_MAX
         and years_used >= PRICING_POWER_MIN_YEARS
     )
-    return MarginProfile(gm_latest, gm_stddev, years_used, pricing_power, not_applicable=False)
+    recent = history[-CYCLICAL_GM_YEARS:]
+    complete = len(recent) == CYCLICAL_GM_YEARS and all(p.cogs is not None for p in recent)
+    gm_stddev_3y = pstdev(values[-CYCLICAL_GM_YEARS:]) if complete else None
+    return MarginProfile(
+        gm_latest, gm_stddev, years_used, pricing_power, not_applicable=False,
+        cyclical=None if gm_stddev_3y is None else gm_stddev_3y >= CYCLICAL_GM_STDDEV_MIN,
+        gm_stddev_3y=gm_stddev_3y,
+        gm_by_year=[(p.fiscal_label,
+                     None if p.cogs is None else pct(p.revenue - p.cogs, p.revenue))
+                    for p in history[-10:]],
+        loss_years_before_record=_loss_years_before_record(history[-10:]),
+    )
+
+
+def _loss_years_before_record(history: list[AnnualPeriod]) -> list[str]:
+    """Earlier loss years when the newest year is the highest profit on record, else []."""
+    ni = [p.net_income for p in history]
+    if len(ni) < 2 or None in ni:
+        return []
+    if ni[-1] <= 0 or ni[-1] <= max(ni[:-1]):
+        return []
+    return [p.fiscal_label for p in history[:-1] if p.net_income < 0]
+
+
+def cyclical_note(mp: MarginProfile | None) -> str | None:
+    """Plain-language note for a CYCLICAL name (D3); None when not flagged or unknown."""
+    if mp is None or not mp.cyclical:
+        return None
+    newest_label, newest = mp.gm_by_year[-1]
+    high_label, high = max((yv for yv in mp.gm_by_year if yv[1] is not None),
+                           key=lambda yv: yv[1])
+    if newest >= high:
+        position = ("margin at its highest on record: trailing profits may be near a cycle "
+                    "peak; P/E, PEG and P/S all look cheapest there")
+    else:
+        position = (f"margin below its high of {high:.1f}% (FY{high_label}): profits may "
+                    f"already be falling, while trailing figures still look cheap")
+    path = " -> ".join("N/A" if v is None else f"{v:.1f}" for _, v in mp.gm_by_year)
+    note = f"gross margin % [{path}], {position}"
+    if mp.loss_years_before_record:
+        losses = ", ".join(f"FY{y}" for y in mp.loss_years_before_record)
+        note += (f"; net loss in {losses}, then the highest profit on record "
+                 f"in FY{newest_label}")
+    return note
 
 
 # ---------------------------------------------------------------------------
