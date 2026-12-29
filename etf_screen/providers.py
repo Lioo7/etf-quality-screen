@@ -1527,6 +1527,18 @@ def _yf_revenue_estimates(tk):
     return df if df is not None and getattr(df, "empty", True) is False else None
 
 
+def _yf_eps_trend(tk):
+    """Yahoo ``eps_trend`` (consensus EPS now and 7-90 days ago), or None on any failure.
+
+    Served from the response ``earnings_estimate`` already fetched: no extra request.
+    """
+    try:
+        df = tk.eps_trend
+    except Exception:
+        return None
+    return df if df is not None and getattr(df, "empty", True) is False else None
+
+
 def _yf_revenue_growth(table) -> float | None:
     """Consensus revenue growth % (``+1y`` avg over ``0y`` avg); None unless both > 0."""
     if table is None:

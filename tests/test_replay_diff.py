@@ -150,6 +150,22 @@ def test_pull_one_records_every_key_the_replay_stub_serves():
     assert asked  # the FX pair a replay needs was recorded
 
 
+def test_pull_one_stores_the_eps_trend_table():
+    # Past consensus values can't be fetched later (#98).
+    from etf_screen import providers as P
+
+    trend = pd.DataFrame({"current": [6.7], "30daysAgo": [6.8]}, index=["+1y"])
+
+    class FakeTicker:
+        eps_trend = trend
+
+        def __getattr__(self, name):
+            raise AttributeError(name)
+
+    d, _ = rd.pull_one(P, FakeTicker(), "TST", None)
+    assert d["eps_trend"] is trend
+
+
 def test_pull_one_reports_an_extraction_error_instead_of_swallowing_it():
     class Broken:
         DataUnavailable = RuntimeError
