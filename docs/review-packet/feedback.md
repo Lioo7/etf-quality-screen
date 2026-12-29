@@ -4,7 +4,9 @@ Copy this and send it back in any form. Skip whatever you have no view on. Pleas
 out your own holdings and any personal details: each point is logged publicly, without
 your name, as an issue labelled "feedback" in this project.
 
-**1. Stock pay above 15% of revenue: reject, or only warn? Why that number?**
+**1. Is stock-based compensation above 15% of revenue a reason to reject a company, or only
+a warning? Why that number? Does it matter whether the share is falling because revenue
+grows faster?**
 
 > Your answer:
 

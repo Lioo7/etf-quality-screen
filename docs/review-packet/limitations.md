@@ -16,6 +16,8 @@
 - **Heavy investment looks like poor earnings quality.** Micron is rejected with 61% of
   profit arriving as cash, against a limit of 80%, while spending 28% of revenue on
   factories and equipment. The check cannot tell spending on growth from weak accounting.
+  Nvidia is also rejected, with 76% of profit arriving as cash. Heavy investment doesn't
+  explain that one: its capital spending is 2.5% of revenue.
 - **The price-to-sales limit ignores margins**, as Visa shows.
 - **Growth by acquisition counts as growth.** The screen does not separate the two.
 - **Banks, insurers, brokers, asset managers and lenders are not judged at all.** The cash

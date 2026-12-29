@@ -20,7 +20,8 @@ reviewed the rules. The aim of this packet is to find what they get wrong.
 ## The five questions
 
 1. Is stock-based compensation above 15% of revenue a reason to reject a company, or only
-   a warning? Why that number?
+   a warning? Why that number? Does it matter whether the share is falling because revenue
+   grows faster?
 2. A company passes PEG but fails the price-to-sales limit, as Visa does. Should it be
    blocked?
 3. A cyclical company passes near peak profits, as Sandisk does. Is a warning enough, or
@@ -29,9 +30,3 @@ reviewed the rules. The aim of this packet is to find what they get wrong.
 5. Before buying a company from this list, what would you check first by hand?
 
 Short answers are fine, and so is "I don't know". Disagreement is the most useful reply.
-
----
-
-*Upkeep note for the author: after the first milestone, redraw the project poster by hand
-in NotebookLM from the flowchart and the one-page method. The current poster leaves out
-the balance-sheet and earnings-quality checks.*

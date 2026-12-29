@@ -35,12 +35,12 @@ build = /issue-build N
 | 26 | #98 | plan+build |  |
 | 27 | #33 | issue | #6, #9, #13 |
 | 28 | #99 | issue | #33 |
-| 29 | #48 | plan+build |  |
-| 30 | #16 | plan+build | #48 |
-| 31 | #14 | issue | #13 |
-| 32 | #11 | issue |  |
-| 33 | #85 | issue |  |
-| 34 | #12 | issue | #11 |
+| 29 | #11 | issue |  |
+| 30 | #12 | issue | #11 |
+| 31 | #48 | plan+build |  |
+| 32 | #16 | plan+build | #48 |
+| 33 | #14 | issue | #13 |
+| 34 | #85 | issue |  |
 | 35 | #24 | issue |  |
 | 36 | #29 | plan+build |  |
 | 37 | #32 | plan+build | #29, #9, #15 |
