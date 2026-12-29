@@ -66,9 +66,10 @@ Astera Labs makes connectivity chips for data centers. It misses one limit by a 
 | **Stock pay** | **15.2% of revenue** | **at most 15%** | **Fail** |
 
 **Why it is uncomfortable.** The miss is 0.2 points, and in the latest quarter alone stock
-pay was 14.1%, under the limit. One study found that companies with the highest stock pay in
-their industry returned about 5% less over the next year than those with the lowest. It
-gives no cutoff, and we have found no published source for 15%. *This is question 1.*
+pay was 14.1%, under the limit. Studies disagree: one found that companies with the highest
+stock pay in their industry returned about 5% less over the next year than those with the
+lowest, while another found a positive relation for shares issued to employees. We have
+found no published source for 15%. *This is question 1.*
 
 **Removing the limit would not save it.** Astera Labs would then fail earnings quality.
 Over three years it reported a profit, but after capital spending and stock pay it used up
