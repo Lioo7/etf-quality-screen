@@ -240,6 +240,32 @@ header, says how many PASS names share a sector or industry label, for example
 labels only, so it can't show names in different industries that depend on the same
 customers or spending.
 
+**Fragility (informational).** How far the numbers behind a PASS or WATCHLIST verdict can
+move. The report has one line per name, and the export has the figures for every screened
+name:
+
+| Figure | What it says | Marked `check` when |
+| --- | --- | --- |
+| PEG cushion | how much the average FY1 EPS estimate can fall before PEG exceeds 2, with price and FY0 unchanged | never |
+| PEG at low / average / high | PEG if the lowest or highest analyst is right | never |
+| Tax rate | tax / pretax income, on the same TTM or annual basis as the rest | below 5%, negative included |
+| Last-quarter SBC | SBC as % of revenue, beside the TTM figure | 1 point or more above TTM |
+| Receivables | change in receivables as % of quarterly revenue, against the year-ago quarter | up 10 points or more |
+
+- **Failing PEG at the lowest estimate is normal.** About two in three names that pass PEG
+  do, and that figure rests on one analyst. The cushion separates names better.
+- **For a `CYCLICAL` name, a large cushion doesn't make the estimate itself safe.** Near a
+  cycle peak the whole consensus can be wrong at once, by far more than the cushion.
+- `EPS falls` means the estimate is at or below FY0, so there is no growth and no PEG.
+- A low tax rate has ordinary causes (REITs, past losses). The question is whether it lasts.
+- Last-quarter SBC can be seasonal, because revenue is.
+- A missing input reads `not available`, never a guess. A name on the annual basis has no
+  last-quarter figures.
+
+The export also has the change in the average FY1 estimate over 30 and 90 days
+(`eps_fy1_rev_30d_pct`, `eps_fy1_rev_90d_pct`). None of this ever changes pass/fail, track
+or ranking (D31).
+
 **ROIC history (advisory).** A single year's ROIC is noisy — one restructuring
 charge or a cyclical margin peak can swing it violently. Alongside the snapshot
 gate above (unchanged), each snapshot qualifier also gets the **median** ROIC
@@ -600,7 +626,8 @@ over:**
 - PEG inputs come from Yahoo's `earnings_estimate` consensus table (`0y` /
   `+1y` averages and currency), not `forwardPE` / `trailingEps`. The raw
   `eps_fy0`, `eps_fy1`, `estimate_currency` and `fy1_analysts` are exported. A
-  failed estimates request leaves PEG untestable; it never skips the name.
+  failed estimates request leaves PEG untestable; it never skips the name. The
+  lowest and highest FY1 estimates and `eps_trend` feed the fragility figures only.
 
 ### FMP (optional upgrade — requires a paid tier)
 
@@ -614,7 +641,8 @@ python -m etf_screen.cli --provider fmp --tickers MSFT,GOOGL,CRWD
 
 FMP fundamentals require a **Starter/Premium** plan. On a free key the statement
 endpoints return `403`; the provider fails with a clear message naming the
-endpoint and the tier needed — it does not silently fill gaps.
+endpoint and the tier needed — it does not silently fill gaps. Last-quarter SBC,
+receivables and estimate revisions read `not available` on FMP.
 
 ### Mock
 

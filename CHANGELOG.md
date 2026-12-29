@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Informational fragility notes (#98, D31).** A new report section shows how far the
+  numbers behind each PASS and WATCHLIST name can move: the PEG cushion (how much the
+  average FY1 EPS can fall before PEG exceeds 2), PEG at the lowest and highest estimate,
+  the tax rate, last-quarter SBC beside TTM, and receivables against revenue on the year.
+  A tax rate below 5%, SBC up by 1 point or receivables up by 10 points is marked `check`.
+  The export gains 11 columns, including the 30- and 90-day change in the FY1 estimate, and
+  the raw snapshot now stores Yahoo's `eps_trend` table. No verdict, track or rank changes.
+  Cache schema `v15`.
+
 - **Informational CYCLICAL flag and concentration line (#15, D3).** A name whose gross
   margin swung by 5 points or more (stddev over the newest 3 fiscal years) is tagged
   `CYCLICAL`. Flagged PASS, WATCHLIST and NEEDS_DATA names get a report section that says

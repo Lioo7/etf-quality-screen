@@ -50,7 +50,7 @@ Flow: `cli.run()` → `constituents.resolve()` / `--tickers` → `provider.fetch
 - **RECENT_IPO is the unconditional final override** (the firewall and NOT_APPLICABLE still win). Unknown `ipo_date` is never guessed, and a date the price history contradicts is unknown (D30).
 - **A stock that no longer trades is "could not source" (D30)**, decided in the Yahoo provider before any status: no quote or price bar in the 10 days before the run.
 - **Strict vs trend is Track A only**; Track B never changes with the mode. `evaluate()` defaults to `strict`, the CLI to `trend`. `tests/test_consistency.py` pins `strict` on strict cases; keep the pins.
-- **Advisory layers never gate** (sector context, ROIC history, margin profile, CYCLICAL flag and concentration line (D3), entry timing/HOT, EQ capex note, OTC flag, financial note, street basis, quarter YoY / growth-deceleration note): they must never change `passed`, `track` or rank. `tests/test_sector.py` proves it; never weaken it. Sector and industry labels decide only NOT_APPLICABLE.
+- **Advisory layers never gate** (sector context, ROIC history, margin profile, CYCLICAL flag and concentration line (D3), entry timing/HOT, EQ capex note, OTC flag, financial note, street basis, quarter YoY / growth-deceleration note, fragility figures (D31)): they must never change `passed`, `track` or rank. `tests/test_sector.py` proves it; never weaken it. Sector and industry labels decide only NOT_APPLICABLE.
 - A short or empty shortlist is expected: **do not loosen thresholds to populate the table.**
 
 ## Conventions

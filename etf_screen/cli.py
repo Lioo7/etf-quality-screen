@@ -17,7 +17,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
-from math import isnan
+from math import isinf, isnan
 from pathlib import Path
 
 from tabulate import tabulate
@@ -32,7 +32,7 @@ from .providers import DEFAULT_FETCH_TIMEOUT, PROVIDERS, DataProvider, DataUnava
 from .screen import (
     CYCLICAL_GM_STDDEV_MIN, CYCLICAL_GM_YEARS, ONE_OFF_STRUCTURAL, PEG_MAX, UNLOCK_LABEL,
     UNLOCK_SUPPRESSED_NOTE, Result, ScreenStatus, annotate_sector_context, cyclical_note,
-    evaluate, peg_untestable_reason, rank,
+    evaluate, fragility, peg_untestable_reason, rank,
 )
 
 
@@ -372,6 +372,17 @@ def _report(args, source, as_of, stale, tickers, results, skipped, names,
             print(f"  {r.ticker} ({_short(r.name)}){_univ_tag(r, membership, multi)}, "
                   f"{r.status.name}: {cyclical_note(r.margin_profile)}")
 
+    # --- fragility (informational, D31): never a gate, never reorders the table ---
+    leaning = survivors + watchlist
+    if leaning:
+        print(f"\nFragility ({len(leaning)}) — informational, never changes a verdict: how "
+              f"far the numbers behind it can move. PEG cushion = how much the average FY1 "
+              f"EPS estimate can fall before PEG exceeds {PEG_MAX:.0f}. Failing PEG at the "
+              f"lowest estimate is normal (about two in three names that pass):")
+        for r in leaning:
+            print(f"  {r.ticker} ({_short(r.name)}){_univ_tag(r, membership, multi)}, "
+                  f"{r.status.name}: {fragility_line(r)}")
+
     # --- watchlist: quality passed, valuation failed — valuation-pass prices ---
     if watchlist:
         print(f"\nWATCHLIST ({len(watchlist)}) — wonderful business, wrong price; "
@@ -607,6 +618,31 @@ def cyclical_line(results: list[Result]) -> str | None:
     """The export-header line naming the flagged names, or None."""
     names = ", ".join(f"{r.ticker} ({r.status.name})" for r in _cyclical_names(results))
     return f"cyclical flag: {names}" if names else None
+
+
+def fragility_line(r: Result) -> str:
+    """One name's fragility figures (#98): the PEG cushion first, raised checks last."""
+    f = fragility(r)
+
+    def peg(x):
+        return "N/A" if x is None else "EPS falls" if isinf(x) else f"{x:.2f}"
+
+    parts = [f"PEG cushion {f.cushion_cause}" if f.peg_cushion_pct is None
+             else f"PEG cushion {f.peg_cushion_pct:.1f}%"]
+    if f.peg_low is None and f.peg_high is None:
+        parts.append(f"PEG at low / average / high {f.range_cause}")
+    else:
+        n = r.company.fy1_analysts
+        parts.append(f"PEG at low / average / high {peg(f.peg_low)} / {peg(r.peg)} / "
+                     f"{peg(f.peg_high)}" + (f" ({n} analysts)" if n is not None else ""))
+    parts.append(f"tax {f.tax_cause}" if f.tax_rate_pct is None
+                 else f"tax {f.tax_rate_pct:.1f}%")
+    parts.append(f"last-quarter SBC {f.sbc_cause}" if f.sbc_latest_q_pct is None
+                 else f"SBC {f.sbc_latest_q_pct:.1f}% last quarter vs {r.sbc_pct:.1f}% TTM")
+    parts.append(f"receivables {f.receivables_cause}" if f.receivables_chg_pts is None
+                 else f"receivables {f.receivables_chg_pts:+.1f} points of quarterly "
+                      f"revenue on the year")
+    return "; ".join(parts) + (f"  [check: {', '.join(f.checks)}]" if f.checks else "")
 
 
 def concentration_line(results: list[Result]) -> str | None:

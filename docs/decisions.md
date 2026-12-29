@@ -290,3 +290,23 @@ Capex, SBC, net income and operating income are now read at the newest matched y
 **Limits.** A trading halt longer than 10 days is skipped too. A complete `overrides.json` entry still rescues a skipped name, as for any other cause. The raw snapshots hold no price history, so `replay_diff` exercises the trading rule through the quote time only, and not the listing-date rule.
 
 **Rejected.** SEC filing history: a private company can file for years before it lists (SPCX since 2002, RDDT since 2017), and SEC's ticker list drops delisted names. A price history longer than the listing date allows: a delisted name has one bar. The last split before the listing date: it misses KVUE, and the trading rule already covers AES and TECH. A note instead of a skip: the name could still be ranked.
+
+## D31 — Fragility figures are informational, and only three of them raise a check (2026-12-29)
+**Changes no verdict (#98).** `screen.fragility()` reads a finished result; `evaluate()` never calls it. The figures are exported for every screened name and reported for PASS and WATCHLIST. Turning any of them into a gate needs several monthly runs of evidence and its own decision.
+
+Thresholds come from every screened name in the QQQ + SPY snapshots, not from the names that raised the question. "Raised" is the share of names where the figure is known.
+
+| Figure | Check when | Raised 2026-11-23 | Raised 2026-12-28 | PASS / WATCHLIST names in December |
+|---|---|---|---|---|
+| Tax / pretax income | < 5% | 42 of 410 (10%) | 38 of 370 (10%) | RDDT 1.5%, PLTR 1.4% |
+| Last-quarter SBC % minus TTM % | ≥ 1.0 point | 12 of 356 (3%) | 8 of 351 (2%) | RDDT, INTU |
+| Receivables / quarterly revenue, change on the year | ≥ 10 points | 27 of 391 (7%) | 23 of 348 (7%) | none |
+| PEG at the lowest FY1 estimate | never | fails for 149 of 222 (67%) | fails for 141 of 211 (67%) | 7 of 11 PASS names |
+| PEG cushion | never | median 5.1% | median 5.4% | from 0.7% (MA) to 33.5% (STX) |
+
+- **PEG at the lowest estimate raises nothing.** It fails for two in three names that pass PEG, so it doesn't separate them, and it rests on one analyst (RDDT's low is 51% below the average).
+- **PEG cushion.** How far the average FY1 EPS can fall before PEG exceeds `PEG_MAX`, price and FY0 unchanged. With forward P/E f, growth g and M = `PEG_MAX`, the share left is k = (100M + sqrt((100M)² + 400M(1+g)f)) / (200M(1+g)), and the cushion is 1 − k. It has no threshold until there is history. A GAAP-unprofitable name has no cushion and no range: PEG never judges it, even when its adjusted consensus EPS is positive. For a CYCLICAL name it says nothing about the estimate itself.
+- **Receivables are compared with a year ago and measured against revenue.** Quarter on quarter is mostly seasonal: AAPL is +40% against revenue +5%, but +10% against +12% on the year. A plain growth gap also flags tiny balances (VRSN +191%, at 2% of revenue). SNDK is up 8.0 points and not marked. At 7.5 points SNDK, ASML and FIX would be, all between 7.8 and 8.0, so they would come and go between runs; every report line shows the change instead.
+- **Low tax has no exception for REITs** (11 of the 38 names). The note asks why the rate is low.
+- **Unknown stays unknown.** A missing quarter gives no tax rate, not a 3-quarter one. An assumed-zero SBC has no quarter figure. A name on the annual basis has no last-quarter figures. With overridden PEG inputs there is no range, because the estimates and the P/E may describe different EPS. With an overridden TTM SBC or revenue there is no quarter comparison, because it would compare two sources.
+- **EPS revisions** (30 and 90 days) are columns only: Yahoo gives no history to choose a threshold from. The raw snapshot stores the `eps_trend` table from 2026-12-29 on.
