@@ -30,7 +30,8 @@ manually by the user.
   forward scorecard vs QQQ (#21), held names (#22), drawdowns and units (#17), relative
   strength (#36), gross profitability (#37), P/S guardrail research (#20), EDGAR
   cross-check research (#23), EDGAR event feed (#51), ownership context (#52),
-  point-in-time fundamentals (#54) and the drawdown-recovery study (#55).
+  point-in-time fundamentals (#54), the yearly point-in-time backtest (#108) and the
+  drawdown-recovery study (#55).
 - **M4 AI layer:** grounded memo and evaluator (#18), LLM judge with a hand-labeled set and
   the blind-vs-named experiment (#30), context check with structural exposures (#25),
   thesis-risk events from 8-Ks and headlines (#31), filing evidence pack (#35), investor
